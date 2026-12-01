@@ -4894,7 +4894,7 @@ ${historySnippet ? `سياق المحادثة الأخير:\n${historySnippet}` 
     }
     if (status === 401 || status === 403 || /API key not valid|API_KEY_INVALID|permission/i.test(msg)) { coolFor(ck, 3600e3, 'المفتاح مرفوض', false, prov); return 'auth'; }
     if (status === 404) { coolFor(ck, 3600e3, 'النموذج غير متاح لهذا المفتاح', false, prov); return 'missing'; }
-    if (status >= 500 || status === 0 || /timeout|abort|انتهت المهلة|Failed to fetch|NetworkError/i.test(msg)) { coolFor(ck, 30000, 'عطل مؤقت', false, prov); return 'temp'; }
+    if (status >= 500 || status === 0 || /timeout|abort|انتهت المهلة|Failed to fetch|NetworkError/i.test(msg)) { coolFor(ck, 8000, 'عطل مؤقت', false, prov); return 'temp'; }
     return 'other';
   }
   function ok(ck, kind, prov) {
@@ -8745,13 +8745,14 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
         else if (e.status === 400 && /API key|expired|invalid/i.test(e.message)) { why = 'المفتاح غير صالح أو منتهي'; kinds.auth = 1; }
         else if (e.status === 401 || e.status === 403) { why = 'المفتاح مرفوض (403): ' + clip(e.message, 80); kinds.auth = 1; }
         else if (e.status === 404) { why = 'هذا النموذج غير متاح لمفتاحك'; kinds.nomodel = 1; }
+        else if (e.status >= 500 || /high demand|overload|UNAVAILABLE/i.test(e.message)) { why = 'ضغط عالٍ على خوادم Google الآن (503) — ليس خطأً في مفتاحك'; kinds.over = 1; }
         else if (e instanceof TypeError) { why = 'تعذّر الاتصال بـ Google (شبكة/VPN/حجب)'; kinds.net = 1; }
         else why = clip(e.message, 100);
         out(`✖ Gemini ${i + 1} · ${model}: ${why}`);
       } finally { clearTimeout(to); }
     })));
     lines.sort();
-    const adv = []; if (!ok) { if (kinds.auth) adv.push('المفاتيح مرفوضة: أنشئ مفتاحاً جديداً من aistudio.google.com/apikey وأضفه.'); if (kinds.quota) adv.push('الحصة المجانية استُهلكت: انتظر التجدد (منتصف الليل بتوقيت المحيط الهادئ ≈ 8–9 صباحاً بالمغرب) أو أضف مفاتيح من حسابات Google مختلفة.'); if (kinds.net) adv.push('الاتصال بـ Google محجوب أو ضعيف: جرّب شبكة أخرى أو أوقف VPN.'); if (kinds.slow) adv.push('الرد بطيء جداً: جرّب لاحقاً أو شبكة أخرى.'); if (kinds.nomodel) adv.push('النموذج غير متاح لمفتاحك.'); }
+    const adv = []; if (!ok) { if (kinds.auth) adv.push('المفاتيح مرفوضة: أنشئ مفتاحاً جديداً من aistudio.google.com/apikey وأضفه.'); if (kinds.quota) adv.push('الحصة المجانية استُهلكت: انتظر التجدد (منتصف الليل بتوقيت المحيط الهادئ ≈ 8–9 صباحاً بالمغرب) أو أضف مفاتيح من حسابات Google مختلفة.'); if (kinds.net) adv.push('الاتصال بـ Google محجوب أو ضعيف: جرّب شبكة أخرى أو أوقف VPN.'); if (kinds.over || kinds.slow) adv.push('مفاتيحك سليمة (لم تُرفض ولا انتهت حصتها). خوادم Google مزدحمة الآن: المحرك يرسل لعدة نماذج معاً ويعيد المحاولة تلقائياً. جرّب بعد دقائق، ولمزيد من الثبات أضف مفتاح Groq أو OpenRouter المجاني كبديل (🔑 مفاتيح).'); if (kinds.nomodel) adv.push('النموذج غير متاح لمفتاحك.'); }
     else adv.push(`${ok} من ${total} اختباراً نجح — المفاتيح تعمل. إن بقي البطء فالسبب في النموذج المحدد؛ المحرك سيستعمل السريع منها.`);
     lines.push('—'); adv.forEach((x) => lines.push('💡 ' + x));
     try { onLine && onLine(lines.slice()); } catch {}
@@ -8773,7 +8774,24 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     b.querySelector('#mkAiFailX').onclick = () => b.remove();
     b.querySelector('#mkAiFailDiag').onclick = async (ev) => { ev.target.disabled = true; ev.target.textContent = '⏳ يفحص…'; await diagnoseKeys((l) => { b.querySelector('#mkAiFailOut').textContent = l.join('\n'); }); ev.target.disabled = false; ev.target.textContent = '🩺 أعد الفحص'; };
   }
+  const OVERLOAD_RX = /high demand|overload|UNAVAILABLE|\b503\b|\b500\b|تأخر أكثر|انتهت المهلة|بطيء|Failed to fetch|NetworkError/i;
   async function callAi(prompt, opts) {
+    const o = opts || {}; const role = o.role || 'main';
+    const maxRound = (role === 'aux' || o.videoUrl || o._video) ? 1 : 4;
+    let lastErr;
+    for (let round = 1; round <= maxRound; round++) {
+      try { return await callAi1(prompt, o); }
+      catch (e) {
+        lastErr = e;
+        if (round >= maxRound || !OVERLOAD_RX.test(String(e.message || ''))) break;
+        const wait = [8, 15, 25][round - 1] || 25;
+        for (let s2 = wait; s2 > 0; s2--) { if (o.onStatus) o.onStatus(`خوادم Google مزدحمة الآن — إعادة المحاولة ${round + 1}/${maxRound} بعد ${s2}ث…`); await sleep(1000); }
+      }
+    }
+    try { showAiFail(String(lastErr && lastErr.message || lastErr), role); } catch {}
+    throw lastErr;
+  }
+  async function callAi1(prompt, opts) {
     const o = opts || {};
     const { useSearch = false, inlineParts = [], onStatus = null } = o;
     const role = o.role || 'main';
@@ -8805,12 +8823,47 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     const errors = [];
     const strict = role === 'main' && cfg.strictGemini && gem.length > 0;
 
+    /* المهام القصيرة: نرسل لعدة (مفتاح × نموذج) معاً بفارق 3ث ونأخذ أول نجاح — يتجاوز ازدحام نموذج بعينه */
+    const hedged = async (quickModels, keys) => {
+      const M = quickModels.length, K = keys.length; if (!M || !K) return { fail: true };
+      let combos = []; for (let r = 0; r < K && combos.length < 12; r++) for (let m = 0; m < M && combos.length < 12; m++) combos.push({ model: quickModels[m], c: keys[(r + m) % K] });
+      combos = combos.filter((x) => { const ck = x.c.key + '|' + x.model; return !isCool(ck) || /عطل مؤقت/.test(window.MkPool ? window.MkPool.why(ck) : ''); });
+      if (!combos.length) return { fail: true, sawRate: true, minWait: 20000 };
+      return await new Promise((resolve) => {
+        let done = false, pending = combos.length; const acs = []; const timers = [];
+        const finish = (r) => { if (done) return; done = true; acs.forEach((a) => { try { a.abort(); } catch {} }); timers.forEach(clearTimeout); resolve(r); };
+        let sawRate = false; const starters = [];
+        const startNext = () => { const f = starters.find((z) => !z.s); if (f) f.run(); };
+        combos.forEach((x, idx) => {
+          const st = { s: false, run: null }; starters.push(st);
+          st.run = async () => {
+            if (done || st.s) return; st.s = true; const ck = x.c.key + '|' + x.model; const ac = new AbortController(); acs.push(ac); const to = setTimeout(() => ac.abort(), o._video ? 80000 : 40000);
+            try {
+              if (onStatus) onStatus(`الكتابة عبر ${x.c.label} (${x.model})… ${idx ? '(طلب موازٍ لتجاوز الازدحام)' : ''}`);
+              const d = await geminiFetch(x.model, x.c.key, { contents: [{ role: 'user', parts }], generationConfig: { temperature: 0.8, maxOutputTokens: 65000, responseMimeType: 'application/json' } }, ac.signal);
+              const cand = d?.candidates?.[0]; const text = (cand?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('\n');
+              if (!text.trim()) throw new ApiErr(d?.promptFeedback?.blockReason ? 'حُجب الطلب: ' + d.promptFeedback.blockReason : 'رد فارغ', 0);
+              const parsed = window.robustParseJson(text); window.MkPool && window.MkPool.ok(ck, 'text');
+              finish({ parsed, provider: `${x.c.label} · ${x.model}`, model: x.model });
+            } catch (e) {
+              if (done) return; try { window.MkPool && window.MkPool.fail(ck, e); } catch {}
+              const msg = e.name === 'AbortError' ? 'انتهت المهلة' : (e.message || String(e)); if (e.status === 429) sawRate = true;
+              errors.push(`${x.c.label} · ${x.model}: ${e.status === 429 ? 'حد الطلبات' : clip(msg, 80)}`);
+              if (o._video && e.status === 400) { finish({ fail: true, stop: true }); return; } /* الفيديو مرفوض: لا فائدة من تكرار الطلب */
+              if (--pending <= 0) finish({ fail: true, sawRate, minWait: 0 }); else startNext(); /* فشل سريع: أطلق التالي فوراً */
+            } finally { clearTimeout(to); }
+          };
+          timers.push(setTimeout(st.run, idx * 3000));
+        });
+      });
+    };
     const tryGemini = async () => {
       let sawRate = false, minWait = 0, tried = 0;
       let modelList = (cfg.textModels || []).concat(role === 'aux' ? [] : (cfg.textFallback || []));
       /* المهام القصيرة (اختيار موضوع/عناوين) وتحليل الفيديو: النموذج السريع أولاً، فالبطيء لا يجمّد الواجهة دقائق */
       const quick = (role !== 'main' && role !== 'aux') || !!o._video;
       if (quick && (cfg.textFallback || []).length) modelList = (cfg.textFallback || []).concat(cfg.textModels || []);
+      if (quick) { const ordQ = window.MkPool ? window.MkPool.order(gem.map((g) => g.key), 'text', cfg.textModels).map((x) => gem.find((g) => g.key === x.key)) : gem; return await hedged(modelList, ordQ); }
       const mins0 = Math.max(1, Number($('durationSelect')?.value) || 3);
       const tmo = o._video ? 80000 : role === 'main' ? Math.min(240000, 90000 + mins0 * 12000) : Math.min(45000, cfg.textTimeoutShort || 45000);
       const ordered = window.MkPool ? window.MkPool.order(gem.map((g) => g.key), 'text', cfg.textModels).map((x) => gem.find((g) => g.key === x.key)) : gem;
@@ -8866,7 +8919,6 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
       if (step === 'others' && others.length && !strict) { const r = await runOthers(others, full, errors, onStatus); if (r) return r; }
     }
     const why = errors.slice(0, 4).join(' | ') || 'لا مزود متاح';
-    try { showAiFail(why, role); } catch {}
     if (strict) throw new Error(`تعذّرت الكتابة بـ Gemini 3.8 (${why}). أضف مفتاح Gemini آخر، أو انتظر تجدد الحصة، أو افتح 🎬 المحرك ← 📊 المفاتيح والحصص لرؤية التفاصيل.`);
     throw new Error('فشل جميع الوكلاء (' + why + ')');
   }
