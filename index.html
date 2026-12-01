@@ -8605,8 +8605,10 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
       <div class="col-span-1 lg:col-span-3"><label class="block text-[11px] font-bold text-slate-300 mb-1">🗣️ اللهجة</label>
         <select id="dialectSelect" class="${selCls}">${Object.keys(DIALECTS).map((k) => `<option value="${k}">${DIALECTS[k][0]}</option>`).join('')}</select></div>
       <div class="col-span-1 lg:col-span-4"><button id="mkPickTopicBtn" type="button" class="pro-btn font-bold px-2.5 py-2 rounded-xl text-xs w-full whitespace-nowrap">🎯 اختر لي الموضوع والعنوان</button></div>
+      <div class="col-span-2 lg:col-span-12"><button id="mkDiagBtn" type="button" class="pro-btn font-bold px-2.5 py-2 rounded-xl text-xs w-full">🩺 افحص المفاتيح (لماذا لا يعمل الذكاء؟)</button><pre id="mkDiagOut" style="white-space:pre-wrap;font-size:11px;margin-top:6px;color:#e2e8f0"></pre></div>
       <div class="col-span-2 lg:col-span-12 text-[10px] text-slate-400" id="mkGenreHint"></div>`;
     host.appendChild(row);
+    $('mkDiagBtn').onclick = async (ev) => { const b = ev.currentTarget, t = b.textContent; b.disabled = true; b.textContent = '⏳ يفحص كل مفتاح (حتى 20ث)…'; try { await diagnoseKeys((l) => { $('mkDiagOut').textContent = l.join('\n'); }); } finally { b.disabled = false; b.textContent = t; } };
     $('mkPickTopicBtn').onclick = async (ev) => {
       const b = ev.currentTarget; const t = b.textContent; b.disabled = true; b.textContent = '⏳ يبحث ويختار…';
       try { const r = await pickTopic(false); toast('اختار المحرك: ' + r.title); try { window.suggestYoutubeTitles && window.suggestYoutubeTitles(); } catch {} }
@@ -8727,6 +8729,50 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
   }
 
   /* role: main = Gemini 3.8 (كتابة السكربت) | title = Gemini أولاً ثم بدائل | aux = بدائل (Groq→OpenRouter→…) ولا Gemini إلا إن فعّلته */
+  /* ───────── تشخيص المفاتيح: كل مفتاح × كل نموذج، بمهلة 20ث وبالتوازي، مع السبب الدقيق ───────── */
+  async function diagnoseKeys(onLine) {
+    const P = window.MkPool; try { P && P.reset(); } catch {}
+    const gk = hostKeys('gemini'); const models = Array.from(new Set((cfg.textModels || []).concat(cfg.textFallback || [])));
+    const lines = []; const out = (l) => { lines.push(l); try { onLine && onLine(lines.slice()); } catch {} };
+    if (!gk.length && !othersList().length) { out('✖ لا يوجد أي مفتاح محفوظ. افتح 🔑 مفاتيح وألصق مفتاح Gemini (من aistudio.google.com/apikey).'); return { lines, ok: 0, total: 0 }; }
+    let ok = 0, total = 0; const kinds = {};
+    await Promise.all(gk.flatMap((k, i) => models.map(async (model) => {
+      total++; const t0 = Date.now(); const ac = new AbortController(); const to = setTimeout(() => ac.abort(), 20000);
+      try { await geminiFetch(model, k, { contents: [{ role: 'user', parts: [{ text: 'قل: تم' }] }], generationConfig: { maxOutputTokens: 16 } }, ac.signal); ok++; out(`✔ Gemini ${i + 1} · ${model}: يعمل (${((Date.now() - t0) / 1000).toFixed(1)}ث)`); }
+      catch (e) {
+        let why; if (e.name === 'AbortError') { why = 'لا رد خلال 20ث (بطيء أو الشبكة)'; kinds.slow = 1; }
+        else if (e.status === 429) { why = e.daily || /per ?day|daily/i.test(e.message) ? 'انتهت حصة اليوم المجانية' : 'تجاوز حد الطلبات/الدقيقة (429)'; kinds.quota = 1; }
+        else if (e.status === 400 && /API key|expired|invalid/i.test(e.message)) { why = 'المفتاح غير صالح أو منتهي'; kinds.auth = 1; }
+        else if (e.status === 401 || e.status === 403) { why = 'المفتاح مرفوض (403): ' + clip(e.message, 80); kinds.auth = 1; }
+        else if (e.status === 404) { why = 'هذا النموذج غير متاح لمفتاحك'; kinds.nomodel = 1; }
+        else if (e instanceof TypeError) { why = 'تعذّر الاتصال بـ Google (شبكة/VPN/حجب)'; kinds.net = 1; }
+        else why = clip(e.message, 100);
+        out(`✖ Gemini ${i + 1} · ${model}: ${why}`);
+      } finally { clearTimeout(to); }
+    })));
+    lines.sort();
+    const adv = []; if (!ok) { if (kinds.auth) adv.push('المفاتيح مرفوضة: أنشئ مفتاحاً جديداً من aistudio.google.com/apikey وأضفه.'); if (kinds.quota) adv.push('الحصة المجانية استُهلكت: انتظر التجدد (منتصف الليل بتوقيت المحيط الهادئ ≈ 8–9 صباحاً بالمغرب) أو أضف مفاتيح من حسابات Google مختلفة.'); if (kinds.net) adv.push('الاتصال بـ Google محجوب أو ضعيف: جرّب شبكة أخرى أو أوقف VPN.'); if (kinds.slow) adv.push('الرد بطيء جداً: جرّب لاحقاً أو شبكة أخرى.'); if (kinds.nomodel) adv.push('النموذج غير متاح لمفتاحك.'); }
+    else adv.push(`${ok} من ${total} اختباراً نجح — المفاتيح تعمل. إن بقي البطء فالسبب في النموذج المحدد؛ المحرك سيستعمل السريع منها.`);
+    lines.push('—'); adv.forEach((x) => lines.push('💡 ' + x));
+    try { onLine && onLine(lines.slice()); } catch {}
+    return { lines, ok, total, kinds };
+  }
+  /* لافتة فشل ثابتة (لا تختفي كالتنبيه) مع زر فحص المفاتيح */
+  function showAiFail(why, role) {
+    if (role === 'aux') return;
+    let b = document.getElementById('mkAiFail');
+    if (!b) {
+      b = document.createElement('div'); b.id = 'mkAiFail'; b.dir = 'rtl';
+      b.style.cssText = 'position:fixed;top:8px;left:8px;right:8px;z-index:99999;background:#3b0d0d;color:#fff;border:1px solid #f87171;border-radius:14px;padding:10px 12px;font-size:12px;line-height:1.7;box-shadow:0 8px 30px #000a;max-height:70vh;overflow:auto;pointer-events:none';
+      document.body.appendChild(b);
+    }
+    b.innerHTML = `<div style="font-weight:800;margin-bottom:4px">⚠️ تعذّر الاتصال بالذكاء الاصطناعي</div><div id="mkAiFailWhy" style="opacity:.9;word-break:break-word"></div>
+      <div style="display:flex;gap:6px;margin-top:8px"><button id="mkAiFailDiag" style="background:#fbbf24;color:#000;font-weight:800;border-radius:10px;padding:6px 10px">🩺 افحص المفاتيح الآن</button><button id="mkAiFailX" style="background:#1f2937;color:#fff;border-radius:10px;padding:6px 10px">إغلاق</button></div><pre id="mkAiFailOut" style="white-space:pre-wrap;margin-top:8px;font-size:11px"></pre>`;
+    b.querySelectorAll('button').forEach((x) => { x.style.pointerEvents = 'auto'; });
+    b.querySelector('#mkAiFailWhy').textContent = why; clearTimeout(b._t); b._t = setTimeout(() => { if (!b.querySelector('#mkAiFailOut').textContent) b.remove(); }, 30000);
+    b.querySelector('#mkAiFailX').onclick = () => b.remove();
+    b.querySelector('#mkAiFailDiag').onclick = async (ev) => { ev.target.disabled = true; ev.target.textContent = '⏳ يفحص…'; await diagnoseKeys((l) => { b.querySelector('#mkAiFailOut').textContent = l.join('\n'); }); ev.target.disabled = false; ev.target.textContent = '🩺 أعد الفحص'; };
+  }
   async function callAi(prompt, opts) {
     const o = opts || {};
     const { useSearch = false, inlineParts = [], onStatus = null } = o;
@@ -8820,6 +8866,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
       if (step === 'others' && others.length && !strict) { const r = await runOthers(others, full, errors, onStatus); if (r) return r; }
     }
     const why = errors.slice(0, 4).join(' | ') || 'لا مزود متاح';
+    try { showAiFail(why, role); } catch {}
     if (strict) throw new Error(`تعذّرت الكتابة بـ Gemini 3.8 (${why}). أضف مفتاح Gemini آخر، أو انتظر تجدد الحصة، أو افتح 🎬 المحرك ← 📊 المفاتيح والحصص لرؤية التفاصيل.`);
     throw new Error('فشل جميع الوكلاء (' + why + ')');
   }
@@ -9338,19 +9385,10 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     q('#mk-q-refresh').onclick = quota;
     q('#mk-q-reset').onclick = () => { P && P.reset(); quota(); toast('صُفّرت العدادات والراحات'); };
     q('#mk-q-test').onclick = async () => {
-      const o = q('#mk-q-out'); o.innerHTML = '<div class="mgr-note">⏳ يختبر كل مفتاح بطلب صغير…</div>'; const lines = [];
-      const gk = hostKeys('gemini');
-      for (let i = 0; i < gk.length; i++) {
-        const model = cfg.textModels[0]; const ck = gk[i] + '|' + model;
-        try { await geminiFetch(model, gk[i], { contents: [{ role: 'user', parts: [{ text: 'قل: تم' }] }], generationConfig: { maxOutputTokens: 64 } }); P && P.ok(ck, 'text'); lines.push(`✔ Gemini ${i + 1}: يعمل`); }
-        catch (e) { const k = P ? P.fail(ck, e) : ''; lines.push(`✖ Gemini ${i + 1}: ${k === 'daily' ? 'انتهت حصة اليوم' : k === 'rate' ? 'حد الطلبات' : k === 'auth' ? 'مفتاح مرفوض' : clip(e.message, 100)}`); }
-      }
-      for (const c of othersList()) {
-        const ck = c.key + '|' + c.provider;
-        try { await otherProvider(c.provider, c.key, 'قل: تم'); P && P.ok(ck, 'text', c.provider); lines.push(`✔ ${c.label}: يعمل`); }
-        catch (e) { P && P.fail(ck, e, c.provider); lines.push(`✖ ${c.label}: ${clip(e.message, 100)}`); }
-      }
-      o.innerHTML = `<pre class="mgr-code">${esc(lines.join('\n') || 'لا مفاتيح')}</pre>`; quota();
+      const o = q('#mk-q-out'); o.innerHTML = '<div class="mgr-note">⏳ يختبر كل مفتاح مع كل نموذج (حتى 20ث)…</div>';
+      const r = await diagnoseKeys((l) => { o.innerHTML = `<pre class="mgr-code">${esc(l.join('\n'))}</pre>`; });
+      for (const c of othersList()) { const ck = c.key + '|' + c.provider; try { await otherProvider(c.provider, c.key, 'قل: تم'); P && P.ok(ck, 'text', c.provider); r.lines.push(`✔ ${c.label}: يعمل`); } catch (e) { P && P.fail(ck, e, c.provider); r.lines.push(`✖ ${c.label}: ${clip(e.message, 100)}`); } }
+      o.innerHTML = `<pre class="mgr-code">${esc(r.lines.join('\n'))}</pre>`; quota();
     };
     const saveR = () => { R && R.setCfg({ ytKey: q('#mk-yt-key').value.trim(), geos: q('#mk-geos').value.split(/[,\s]+/).map((x) => x.trim().toUpperCase()).filter((x) => /^[A-Z]{2}$/.test(x)).slice(0, 5), ytMode: q('#mk-ytmode').value, useNews: q('#mk-news').checked, useTrends: q('#mk-trends').checked, useWebFacts: q('#mk-webfacts').checked }); };
     ['#mk-yt-key', '#mk-geos', '#mk-ytmode', '#mk-news', '#mk-trends', '#mk-webfacts'].forEach((id) => { q(id).onchange = saveR; });
@@ -9398,7 +9436,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     } catch (e) { console.warn('MkEngine tab', e); }
   }
 
-  window.MkEngine = { cleanScenes, cleanAlts, ttsSingle, postScenes, placeholder, trendHint, alignOne, cfg, saveCfg, GENRES, WRITERS, DIALECTS, VOICES, writerBrief, clampMinutes, singleShot, pickVoice, pickTopic, callAi, estimate, showTitles, titleGuide, synthesizeOneShot, genImage, webContext, buildImagePrompt, imageState: IMG_STATE, ttsStyleFor, partsFromLines, sceneLines, buildTtsBody, init, get lastTtsError() { return lastTtsError; } };
+  window.MkEngine = { diagnoseKeys, cleanScenes, cleanAlts, ttsSingle, postScenes, placeholder, trendHint, alignOne, cfg, saveCfg, GENRES, WRITERS, DIALECTS, VOICES, writerBrief, clampMinutes, singleShot, pickVoice, pickTopic, callAi, estimate, showTitles, titleGuide, synthesizeOneShot, genImage, webContext, buildImagePrompt, imageState: IMG_STATE, ttsStyleFor, partsFromLines, sceneLines, buildTtsBody, init, get lastTtsError() { return lastTtsError; } };
   init(0);
 })();
 
