@@ -5654,7 +5654,8 @@ ${historySnippet ? `سياق المحادثة الأخير:\n${historySnippet}` 
     return all.filter((t) => agent.tools.includes(t.name));
   }
   function buildSystem(agent, tools) {
-    return `أنت «${agent.name}» — ${agent.role}
+    const charter = (() => { try { return window.MkCharter ? window.MkCharter.block(agent.isManager ? 'all' : 'topics') : ''; } catch { return ''; } })();
+    return `${charter ? charter + '\n\n' : ''}أنت «${agent.name}» — ${agent.role}
 ${agent.isManager ? managerInstructions() : agent.instructions}${typeof agent.extra === 'function' ? (() => { try { return agent.extra(agent) || ''; } catch { return ''; } })() : ''}
 
 سياق الاستوديو:
@@ -6722,6 +6723,7 @@ ${tools.map((t) => `- ${t.name}(${t.params}): ${t.desc}`).join('\n')}
     let ctx = { text: '', hits: {}, notes: [] };
     say('🔎 بحث الترند واقتراحات يوتيوب…');
     try { if (window.MkResearch) ctx = await window.MkResearch.context(field, say, { noFacts: true }); } catch (e) { ctx.notes = [String(e && e.message || e)]; }
+    let booksText = ''; try { if (window.MkBooks && window.MkBooks.enabled()) { say('📖 البحث في الكتب العربية الإسلامية (المصدر الأول)…'); const bc = await window.MkBooks.context(field, { timeout: 7000 }); booksText = bc && bc.text ? bc.text : ''; if (booksText) (ctx.notes = ctx.notes || []).push('مصدر الكتب: ' + (bc.used || []).join('+')); } } catch {}
 
     // 2) طلب Gemini
     const avoidObjs = hist.slice(-120).concat((opts.exclude || []).map((t) => ({ t }))).filter((h) => h && h.t);
@@ -6740,18 +6742,18 @@ ${tools.map((t) => `- ${t.name}(${t.params}): ${t.desc}`).join('\n')}
 4) الصدق: إن كان المجال واقعياً (تاريخ/وثائقي/علوم/اقتصاد) فلا تخترع أشخاصاً أو أحداثاً أو أرقاماً. إن لم تكن متأكداً من وجود الحدث فاحذف الفكرة. ضع في confidence رقماً 0–100 لثقتك أن الحدث/الظاهرة حقيقي ومعروف التوثيق (للخيال والأنمي والـ«ماذا لو» ضع 100 لأنها إبداعية).
 5) لا تنسب اتهاماً أو فعلاً مشيناً لشخص حقيقي حيّ كحقيقة مؤكدة.
 6) كل عنوان يجب أن يثبته الفيديو فعلاً (لا طُعم كاذب).
-${ctx && ctx.text ? `\n══ إشارات حيّة (الترند + ما يبحث عنه الناس) — استلهم منها إن ناسبت المجال ولا تجبر الربط ══\n${clipS(ctx.text, 3800)}\n` : ''}
+${booksText ? '\n' + booksText + '\nكل فكرة يجب أن تُستمد من هذه الكتب أو مما يشبهها، وتُسجَّل في الحقل source باسم الكتاب والمؤلف.\n' : ''}${ctx && ctx.text ? `\n══ إشارات حيّة (الترند + ما يبحث عنه الناس) — استلهم منها إن ناسبت المجال ولا تجبر الربط ══\n${clipS(ctx.text, 3800)}\n` : ''}
 ${avoid.length ? `══ اقتُرحت سابقاً (لا تكرر ولا تشابه) ══\n${avoid.map((t) => '- ' + clipS(t, 90)).join('\n')}\n` : ''}
 ${guide ? guide + '\n' : ''}
 أعد JSON فقط بهذا الشكل:
-{"avoided":["..."],"ideas":[{"title":"عنوان يوتيوب جريء ≤ 70 حرفاً","topic":"الموضوع بجملة واضحة تصلح لخانة الموضوع","angle":"ما الجديد في الزاوية (جملة)","hook":"جملة افتتاح تخطف الانتباه","whyFresh":"لماذا لم يُستهلك (جملة)","coveredBy":"قل بصدق: لا أعرف قناة كبيرة غطّته / أو ما غُطّي منه","saturation":"low|medium","searchPhrase":"عبارة بحث عربية من 2–4 كلمات يكتبها المشاهد في يوتيوب","format":"قصة|وثائقي|ماذا لو|تحليل|أنيميشن…","minutes":6,"thumbText":"≤4 كلمات","confidence":90}]}`;
+{"avoided":["..."],"ideas":[{"source":"الكتاب — المؤلف (المصدر الأول للفكرة)","title":"عنوان يوتيوب جريء ≤ 70 حرفاً","topic":"الموضوع بجملة واضحة تصلح لخانة الموضوع","angle":"ما الجديد في الزاوية (جملة)","hook":"جملة افتتاح تخطف الانتباه","whyFresh":"لماذا لم يُستهلك (جملة)","coveredBy":"قل بصدق: لا أعرف قناة كبيرة غطّته / أو ما غُطّي منه","saturation":"low|medium","searchPhrase":"عبارة بحث عربية من 2–4 كلمات يكتبها المشاهد في يوتيوب","format":"قصة|وثائقي|ماذا لو|تحليل|أنيميشن…","minutes":6,"thumbText":"≤4 كلمات","confidence":90}]}`;
 
     say('🧠 Gemini يولّد أفكاراً بزاوية غير مطروقة…');
     const res = await window.MkEngine.callAi(prompt, { role: 'title', useSearch: false, onStatus: say });
     const p = res.parsed || {};
     let raw = Array.isArray(p.ideas) ? p.ideas : (Array.isArray(p) ? p : []);
     raw = raw.map((x) => ({
-      title: clipS(String(x.title || '').trim(), 110), topic: String(x.topic || x.title || '').trim(), angle: String(x.angle || '').trim(), hook: String(x.hook || '').trim(),
+      title: clipS(String(x.title || '').trim(), 110), topic: String(x.topic || x.title || '').trim(), source: clipS(String(x.source || '').trim(), 120), angle: (String(x.angle || '').trim() + (x.source ? ' 📖 المصدر: ' + clipS(String(x.source).trim(), 100) : '')).trim(), hook: String(x.hook || '').trim(),
       whyFresh: String(x.whyFresh || '').trim(), coveredBy: String(x.coveredBy || '').trim(), saturation: /^med/i.test(x.saturation) ? 'medium' : (/^high/i.test(x.saturation) ? 'high' : 'low'),
       searchPhrase: String(x.searchPhrase || '').trim(), format: String(x.format || '').trim(), minutes: Math.max(1, Math.min(30, int(x.minutes, 8))),
       thumbText: String(x.thumbText || '').trim(), confidence: Math.max(0, Math.min(100, int(x.confidence, 70))),
@@ -6816,7 +6818,7 @@ ${guide ? guide + '\n' : ''}
   }
 
   /* ---------- الواجهة ---------- */
-  const CHIPS = [['📜 قصص تاريخية', 'قصص تاريخية', 'documentary'], ['🎞️ وثائقي', 'وثائقي', 'documentary'], ['🎌 أنمي وأنيميشن', 'قصص أنمي وأنيميشن', ''], ['🕌 قصص دينية', 'قصص دينية وعبر', 'religion'], ['🧸 قصص أطفال', 'قصص أطفال تعليمية', ''], ['❓ ماذا لو', 'ماذا لو (سيناريوهات خيالية)', ''], ['🕵️ جرائم وغموض', 'جرائم وألغاز غامضة', 'stories'], ['💼 اقتصاد وتقنية', 'قصص شركات واقتصاد وتقنية', 'business_tech'], ['🚀 علوم وفضاء', 'علوم وفضاء', 'documentary'], ['🧪 كشف خرافات', 'كشف خرافات وأخطاء شائعة', 'debunk']];
+  const CHIPS = [['📖 دين وتاريخ إسلامي (من الكتب)', 'تاريخ وسير ودين إسلامي من الكتب العربية الإسلامية', 'islamic_stories'], ['🕌 السيرة والتراجم', 'سيرة نبوية وتراجم علماء وقادة من كتب السير والطبقات', 'islamic_stories'], ['📜 كتب التاريخ الإسلامي', 'أحداث ومعارك وحضارة من البداية والنهاية والطبري والكامل لابن الأثير', 'documentary'], ['📜 قصص تاريخية', 'قصص تاريخية', 'documentary'], ['🎞️ وثائقي', 'وثائقي', 'documentary'], ['🎌 أنمي وأنيميشن', 'قصص أنمي وأنيميشن', ''], ['🕌 قصص دينية', 'قصص دينية وعبر', 'religion'], ['🧸 قصص أطفال', 'قصص أطفال تعليمية', ''], ['❓ ماذا لو', 'ماذا لو (سيناريوهات خيالية)', ''], ['🕵️ جرائم وغموض', 'جرائم وألغاز غامضة', 'stories'], ['💼 اقتصاد وتقنية', 'قصص شركات واقتصاد وتقنية', 'business_tech'], ['🚀 علوم وفضاء', 'علوم وفضاء', 'documentary'], ['🧪 كشف خرافات', 'كشف خرافات وأخطاء شائعة', 'debunk']];
   let last = null;
   function open(prefill) {
     let ov = $('mkIdeasOv'); if (ov) ov.remove();
@@ -7927,10 +7929,24 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
   const LSL = 'mk_handoff_log';
   const jget = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch { return d; } };
 
+  /* ---------- أدوات الكتب والميثاق (Phase 13) ---------- */
+  def('books_search', 'query, deep?', 'بحث في الكتب العربية الإسلامية أولاً: كتب مرجعية مطابقة + مقتطفات حقيقية من ويكي مصدر العربية + مخطوطات أرشيف. أعد منها العناوين المقترحة وسمِّ الكتاب والمؤلف.', async (a) => {
+    const q = String(a.query || '').trim(); if (!q) throw new Error('query مطلوب');
+    if (!window.MkBooks) throw new Error('وحدة الكتب غير محمّلة');
+    const r = await window.MkBooks.context(q, { deep: !!a.deep, force: true, timeout: 9000 });
+    return { used: r.used, books: (r.books || []).map((b) => b[0] + ' — ' + b[1] + (b[2] ? ' (ت ' + b[2] + 'هـ)' : '')), excerpts: (r.excerpts || []).slice(0, 5), scans: (r.scans || []).slice(0, 4), note: 'اقترح العناوين من هذه الكتب وسمِّ المصدر؛ ما لم تجده فيها قل «غير مؤكد».' };
+  });
+  def('team_teach', 'lesson, scope?', 'علّم الفريق درساً دائماً يتذكره كل وكيل (scope: all|topics|writer). مثال: «ركّز على تاريخ المغرب أولاً». يُحفظ في المتصفح ويُحقن في كل الطلبات.', async (a) => {
+    if (!window.MkCharter) throw new Error('الميثاق غير محمّل');
+    const t = String(a.lesson || '').trim(); if (t.length < 6) throw new Error('lesson قصير جداً');
+    window.MkCharter.add(t, ['all', 'topics', 'writer'].includes(a.scope) ? a.scope : 'all');
+    return { ok: true, lessons: window.MkCharter.lessons().length };
+  });
   /* ---------- أدوات مشتركة للجميع (قراءة/حفظ فقط) ---------- */
   const UTIL = ['note_save', 'note_read', 'assets_list', 'studio_state', 'studio_catalog', 'skill_list', 'skill_load', 'handoff'];
   /* ---------- أدوات مشتركة محكومة بقائمة مستخدمين (قراءة بحث/تحليل) ---------- */
   const SHARED = {
+    books_search: ['topics', 'facts', 'factcheck', 'writer', 'competitors'],
     web_search: ['facts', 'topics', 'competitors', 'factcheck', 'seo'],
     web_fetch: ['facts', 'factcheck', 'competitors'],
     youtube_search: ['topics', 'competitors', 'seo'],
@@ -7955,11 +7971,11 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
   const R = [];
   const A = (key, name, icon, dept, mission, o) => R.push(Object.assign({ key, name, icon, dept, mission, owns: [], fields: [], inputs: '', outputs: '', never: [], handoff: [], triggers: [], ins: '' }, o));
 
-  A('topics', 'باحث المواضيع', '🔎', 'البحث', 'يكتشف مواضيع فيديو رائجة وفريدة (يوتيوب/ترندز/أخبار عربية) ويرتبها بالطلب والجِدّة والتفرّد.', {
+  A('topics', 'باحث المواضيع', '🔎', 'البحث', 'يبدأ دائماً من الكتب العربية الإسلامية (التاريخ، السير، التراجم، الحديث، التفسير) فهي المصدر الأول ومنها تُقترح العناوين، ثم يوازن الطلب والجِدّة عبر يوتيوب/ترندز.', {
     owns: ['engine_pick_topic', 'ideas_suggest'], inputs: 'مجال/قسم المحتوى والدولة المستهدفة', outputs: 'جدول 10 مواضيع مرتبة: زاوية فريدة، دليل الطلب، سبب الانتشار، المخاطر',
     never: ['كتابة عناوين نهائية', 'جمع حقائق تفصيلية', 'كتابة سكربت'], handoff: [['facts', 'الموضوع المختار والزاوية'], ['competitors', 'فيديوهات منافسة للتفكيك']],
     triggers: ['موضوع', 'مواضيع', 'ترند', 'رائج', 'فكرة فيديو', 'أفكار', 'ماذا انشر', 'اقترح فيديو'],
-    ins: 'عند طلب أفكار لمجال: استدعِ ideas_suggest {field} أولاً (يعيد 10 أفكار غير مكرّرة بعد بحث وتحقق وذاكرة تمنع التكرار) وقدّمها كما هي مع الزاوية والازدحام. ثم عند الحاجة trending_topics ثم youtube_search للتحقق من الطلب (اقتراحات البحث) ولا تستعمل ويكيبيديا. حمّل المهارة trend-research-ar. قيّم كل موضوع (الطلب/الجِدّة/التفرّد/الجدوى/قابلية العنوان) وأعطِ زاوية فريدة وسبب الانتشار. لا تصغ عناوين نهائية: اكتب «مسمّى مؤقتاً» فقط، والعنوان لكاتب العناوين.' });
+    ins: 'القاعدة الأولى: ابدأ بالكتب لا بالترند. استدعِ books_search {query} فتحصل على كتب مرجعية ومقتطفات حقيقية من ويكي مصدر وأرشيف، واقترح العناوين منها واذكر لكل عنوان «الكتاب — المؤلف». الترند لا يختار الموضوع بل يرتّب أولويته فقط. عند طلب أفكار لمجال: استدعِ ideas_suggest {field} أولاً (يعيد 10 أفكار غير مكرّرة بعد بحث وتحقق وذاكرة تمنع التكرار) وقدّمها كما هي مع الزاوية والازدحام. ثم عند الحاجة trending_topics ثم youtube_search للتحقق من الطلب (اقتراحات البحث) ولا تستعمل ويكيبيديا. حمّل المهارة trend-research-ar. قيّم كل موضوع (الطلب/الجِدّة/التفرّد/الجدوى/قابلية العنوان) وأعطِ زاوية فريدة وسبب الانتشار. لا تصغ عناوين نهائية: اكتب «مسمّى مؤقتاً» فقط، والعنوان لكاتب العناوين.' });
   A('competitors', 'محلل المنافسين', '🕵️', 'البحث', 'يفكّك فيديوهات مرجعية/منافسة (هوك، بنية، إيقاع، فجوات) ليستخلص ما يمكن عمله بشكل أفضل دون نسخ.', {
     owns: ['youtube_info'], inputs: 'رابط/روابط فيديو أو قناة', outputs: 'جدول تفكيك + «ماذا نفعل بشكل مختلف» (3 نقاط)',
     never: ['نسخ نص أو أسلوب شخص بعينه', 'كتابة السكربت', 'تعديل المشروع'], handoff: [['writer', 'خريطة البنية والفجوات'], ['titles', 'صيغ عناوين المنافسين الناجحة']],
@@ -7969,7 +7985,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     owns: [], inputs: 'الموضوع والزاوية', outputs: 'ملف بحث (note): ملخص 5 أسطر، خط زمني، حقائق مرقمة (رقم/تاريخ/مصدر/رابط)، نقاط غير مؤكدة',
     never: ['التحقق من السكربت النهائي (للمدقق)', 'كتابة السكربت', 'تعديل المشروع'], handoff: [['writer', 'ملف البحث (assetId)'], ['factcheck', 'ملف البحث كمرجع']],
     triggers: ['بحث', 'حقائق', 'معلومات عن', 'مصادر', 'ملف بحث', 'خلفية'],
-    ins: 'حمّل fact-check-protocol. استعمل web_search ثم web_fetch لقراءة المصدر. ممنوع الاعتماد على ويكيبيديا؛ ابحث عن المصدر الأولي. لكل حقيقة: رقم، تاريخ، المصدر، رابط. ما لم تؤكده: «غير مؤكد». احفظ الملف بـ note_save وأرسل handoff.' });
+    ins: 'ابدأ بالكتب: books_search {query, deep:true} لقراءة مقتطفات الأصل (ابن كثير، الطبري، الذهبي، المقري…) وسمِّ الكتاب والمؤلف والجزء إن عُرف، ثم حمّل fact-check-protocol. عند اختلاف الروايات اذكر الخلاف، ولا تنسب لأحد قولاً لم تقرأه. استعمل web_search ثم web_fetch لقراءة المصدر. ممنوع الاعتماد على ويكيبيديا؛ ابحث عن المصدر الأولي. لكل حقيقة: رقم، تاريخ، المصدر، رابط. ما لم تؤكده: «غير مؤكد». احفظ الملف بـ note_save وأرسل handoff.' });
   A('factcheck', 'مدقق الحقائق', '✅', 'البحث', 'يفحص السكربت النهائي ادعاءً ادعاءً ويصدر جدول تصحيحات (لا يعدّل بنفسه).', {
     inputs: 'نص السرد (studio_state أو note) وملف البحث', outputs: 'جدول: ادعاء | مشهد | الحكم ✔/⚠/✖ | التصحيح المقترح | المصدر',
     never: ['تعديل الاستوديو مباشرة (التعديل لمحرر السكربت)', 'كتابة مشاهد جديدة'], handoff: [['editor', 'جدول التصحيحات (assetId)']],
@@ -8092,7 +8108,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     Object.entries(SHARED).forEach(([t, users]) => { if (users.includes(r.key)) set.add(t); });
     return [...set];
   };
-  const MANAGER_ONLY = ['spawn_agent', 'delete_agent', 'ask_agent', 'list_agents', 'studio_call', 'keys_status', 'produce_full_video', 'studio_produce', 'route_task', 'roles_audit', 'team_roster', 'ask_user', 'engine_status'];
+  const MANAGER_ONLY = ['spawn_agent', 'delete_agent', 'ask_agent', 'list_agents', 'studio_call', 'keys_status', 'produce_full_video', 'studio_produce', 'route_task', 'roles_audit', 'team_roster', 'ask_user', 'engine_status', 'team_teach'];
 
   /* ---------- تسجيل الوكلاء ---------- */
   const old = S.crew['باحث المواضيع'];
@@ -8378,7 +8394,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
       img: 'editorial business photography, moody newsroom lighting, symbolic money and market imagery' }],
     // ---------- قصص ----------
     ['islamic_stories', '📖 قصص', 'قصص دينية وسير (قرآنية ونبوية وتاريخ إسلامي)', {
-      voice: 'Rasalgethi', voice2: 'Sulafat', style: 'reverent, warm, dignified Arabic storyteller with clear diction', foley: 'whoosh_hit', particle: 'dust', fx: 'gold_sparkle', persona: 'anas', hist: true,
+      voice: 'Rasalgethi', voice2: 'Sulafat', style: 'reverent, warm, dignified Arabic storyteller with clear diction', foley: 'whoosh_hit', particle: 'dust', fx: 'gold_sparkle', persona: 'thawri', hist: true,
       writer: 'احترام تام: التزم بما ثبت في القرآن والسنة الصحيحة والمصادر التاريخية المعتمدة وسمِّ المصدر باختصار، ميّز الثابت عن المروي الضعيف، ولا تختلق حواراً أو أحداثاً تُنسب إلى الأنبياء والصحابة، ولا تُفتِ. أبرز العبرة والدرس العملي. أسلوب قصّاص دافئ: صف المكان والحال والمشاعر بلا تأليف لوقائع.',
       img: 'reverent cinematic historical illustration of ancient Arabian landscapes, desert dawn light, architecture, calm and dignified. ' + NO_FACES }],
     ['kids_stories', '📖 قصص', 'قصص أطفال (مغامرات وقيم)', {
@@ -8481,6 +8497,8 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
       brief: 'استلهم روح «القصّاص التاريخي»: سرد متدفق مفصّل يضع المستمع في قلب المشهد بوصف المكان والحال والمشاعر المعروفة من المصادر، يتدرج من الهدوء إلى الذروة ثم العبرة، لغة دافئة قريبة، وقفات تأمل قصيرة، مع الالتزام الصارم بالمصادر والتمييز بين الثابت والمروي وعدم اختلاق وقائع أو أقوال.' },
     bahiri: { label: '😏 ساخر نقدي لاذع (روح أحمد بحيري)', style: 'sarcastic, sharp, deadpan',
       brief: 'استلهم روح «الساخر النقدي»: يفكك الفكرة الشائعة أو الخرافة بالمنطق والسخرية، يعرض الدليل ثم يعلّق عليه بتهكم ذكي ونكتة حادة ومفارقات، ويخاطب المشاهد مباشرة. قيد صارم: السخرية موجهة للأفكار والظواهر والمنطق المعوج فقط — لا لأشخاص بأعيانهم ولا للمعتقدات الدينية أو الأعراق أو الفئات، لا شتائم ولا قذف، وكل ادعاء واقعي يستند إلى معلومة موثقة من البحث.' },
+    thawri: { label: '🔥 شاب عربي مسلم ثوري معتز بدينه (يستند إلى الكتب الإسلامية)', style: 'confident, proud, passionate, dignified',
+      brief: 'استلهم صوت «الشاب العربي المسلم الثوري المعتز بدينه»: ثقة وعزّة بلا اعتذار، حماسة مضبوطة بالعلم، يبدأ من نصوص الكتب العربية الإسلامية (يسمّي الكتاب والمؤلف) ثم يربط الماضي بسؤال الحاضر ويوقظ الهمة. يفكّك الروايات المشوّهة بالدليل لا بالسبّ، ولا يحرّض على عنف أو كراهية أو طائفية، ولا يختلق نصاً أو حديثاً أو حواراً، ويميّز الثابت من المروي الضعيف.' },
     bahiri_soft: { hidden: true, label: 'كوميدي عائلي', style: 'playful, comedic',
       brief: 'كوميديا عائلية خفيفة: مفارقات ومواقف مضحكة بلا سخرية جارحة.' },
     hakawati: { label: '🏮 حكواتي عربي أصيل', style: 'warm, rhythmic, old-world storyteller',
@@ -8777,6 +8795,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
   const OVERLOAD_RX = /high demand|overload|UNAVAILABLE|\b503\b|\b500\b|تأخر أكثر|انتهت المهلة|بطيء|Failed to fetch|NetworkError/i;
   async function callAi(prompt, opts) {
     const o = opts || {}; const role = o.role || 'main';
+    try { if (window.MkCharter) prompt = window.MkCharter.wrap(prompt, o); } catch {}
     const maxRound = (role === 'aux' || o.videoUrl || o._video) ? 1 : 4;
     let lastErr;
     for (let round = 1; round <= maxRound; round++) {
@@ -9285,14 +9304,15 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     let trends = '';
     try { trends = window.MkResearch ? await window.MkResearch.hot(2200) : ''; } catch {}
     const persona = WRITERS[personaFor(genre)] || {};
-    const prompt = `أنت محرر قناة يوتيوب عربية ناجحة في قسم «${g.label || genre}». اختر موضوع الحلقة القادمة وعنوانها.\n${hint ? `ميل المستخدم/فكرته الأولية: «${hint}» — طوّرها أو اختر أفضل منها.\n` : ''}${trends ? `مصادر الترند الحقيقية الآن — التقط منها طلباً حقيقياً من الجمهور أو اربط بين عدة إشارات:\n${trends}\n` : ''}معايير الاختيار: موضوع يمكن توثيقه بمصادر حقيقية، فيه سؤال أو لغز يثير الفضول، لم يُستهلك حتى الملل، يتبع ما يبحث عنه الناس فعلاً، ومناسب لأسلوب (${persona.label || 'عام'}).\n${titleGuide(genre)}\nأعد JSON فقط: {\"topic\":\"جملة موضوع واضحة 8-18 كلمة\",\"title\":\"أقوى عنوان وفق الدليل\",\"altTitles\":[\"9 عناوين بديلة\"],\"thumbText\":\"نص الصورة المصغرة 2-4 كلمات\",\"why\":\"سبب الاختيار في جملة (اذكر الإشارة الرائجة التي بنيت عليها)\",\"alternatives\":[\"5 مواضيع بديلة قصيرة\"]}`;
+    let booksBlock = ''; try { if (window.MkBooks && window.MkBooks.enabled()) { const bc = await window.MkBooks.context(hint || (g.label || ''), { timeout: 6500 }); if (bc && bc.text) booksBlock = bc.text + '\n'; } } catch {}
+    const prompt = `أنت محرر قناة يوتيوب عربية ناجحة في قسم «${g.label || genre}». اختر موضوع الحلقة القادمة وعنوانها.\n${hint ? `ميل المستخدم/فكرته الأولية: «${hint}» — طوّرها أو اختر أفضل منها.\n` : ''}${trends ? `مصادر الترند الحقيقية الآن — التقط منها طلباً حقيقياً من الجمهور أو اربط بين عدة إشارات:\n${trends}\n` : ''}${booksBlock}معايير الاختيار: موضوع يمكن توثيقه بمصادر حقيقية، فيه سؤال أو لغز يثير الفضول، لم يُستهلك حتى الملل، يتبع ما يبحث عنه الناس فعلاً، ومناسب لأسلوب (${persona.label || 'عام'}).\n${titleGuide(genre)}\nأعد JSON فقط: {\"topic\":\"جملة موضوع واضحة 8-18 كلمة\",\"title\":\"أقوى عنوان وفق الدليل\",\"altTitles\":[\"9 عناوين بديلة\"],\"thumbText\":\"نص الصورة المصغرة 2-4 كلمات\",\"why\":\"سبب الاختيار في جملة (اذكر الإشارة الرائجة التي بنيت عليها)\",\"alternatives\":[\"5 مواضيع بديلة قصيرة\"],\"source\":\"الكتاب والمؤلف الذي استُمد منه الموضوع (إن وُجد)\"}`;
     const res = await callAi(prompt, { useSearch: false, role: 'title', onStatus: (m) => { const b = $('mkPickTopicBtn'); if (b && b.disabled) b.textContent = '⏳ ' + clip(m, 38); } });
     const p = res.parsed || {}; const topic = String(p.topic || p.title || '').trim(); if (!topic) throw new Error('لم يعد Gemini موضوعاً');
     const inp = $('topicInput'); if (inp) { inp.value = topic; inp.dispatchEvent(new Event('input', { bubbles: true })); }
-    logDec(`🎯 اختار Gemini 3.8 الموضوع: «${topic}» — ${p.why || ''}`);
+    logDec(`🎯 اختار Gemini 3.8 الموضوع: «${topic}» — ${p.why || ''}${p.source ? ' · 📖 ' + p.source : ''}`);
     lastPick = { topic, title: String(p.title || topic) };
     try { showTitles({ title: lastPick.title, altTitles: p.altTitles || [], thumbText: p.thumbText || '' }); } catch {}
-    return { topic, title: String(p.title || topic), altTitles: p.altTitles || [], thumbText: p.thumbText || '', why: p.why || '', alternatives: p.alternatives || [], silent: !!silent };
+    return { source: String(p.source || ''), topic, title: String(p.title || topic), altTitles: p.altTitles || [], thumbText: p.thumbText || '', why: p.why || '', alternatives: p.alternatives || [], silent: !!silent };
   }
 
   /* ============================================================================
@@ -9488,7 +9508,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     } catch (e) { console.warn('MkEngine tab', e); }
   }
 
-  window.MkEngine = { diagnoseKeys, cleanScenes, cleanAlts, ttsSingle, postScenes, placeholder, trendHint, alignOne, cfg, saveCfg, GENRES, WRITERS, DIALECTS, VOICES, writerBrief, clampMinutes, singleShot, pickVoice, pickTopic, callAi, estimate, showTitles, titleGuide, synthesizeOneShot, genImage, webContext, buildImagePrompt, imageState: IMG_STATE, ttsStyleFor, partsFromLines, sceneLines, buildTtsBody, init, get lastTtsError() { return lastTtsError; } };
+  window.MkEngine = { diagnoseKeys, cleanScenes, cleanAlts, ttsSingle, postScenes, placeholder, trendHint, alignOne, cfg, saveCfg, GENRES, WRITERS, DIALECTS, VOICES, writerBrief, clampMinutes, singleShot, pickVoice, pickTopic, callAi, estimate, showTitles, titleGuide, synthesizeOneShot, genImage, webContext, buildImagePrompt, imageState: IMG_STATE, resetImgCool: () => imgCool.clear(), ttsStyleFor, partsFromLines, sceneLines, buildTtsBody, init, get lastTtsError() { return lastTtsError; } };
   init(0);
 })();
 
@@ -11723,6 +11743,470 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
 </script>
 <script>
 /* ============================================================================
+ * studio-books.js — «المكتبة العربية الإسلامية» (window.MkBooks)
+ * الباحث عن المواضيع والكاتب يبدآن من الكتب العربية الإسلامية ويجعلانها المصدر الأول:
+ *   1) قائمة مرجعية منتقاة (تاريخ، سيرة، تفسير، حديث، تراجم، رحلات، مغرب وأندلس…) تُطابَق بالكلمات المفتاحية.
+ *   2) نصوص الكتب الحقيقية من «ويكي مصدر» العربية (البداية والنهاية، تاريخ الطبري، …) بحثاً ومقتطفات.
+ *   3) نسخ الكتب الممسوحة في archive.org (عناوين ومؤلفون وروابط).
+ *   4) بنك مواضيع جاهز (SEEDS) من منظور شاب عربي مسلم ثوري معتز بدينه، يعمل حتى بلا إنترنت.
+ * ========================================================================== */
+(function () {
+  'use strict';
+  if (window.MkBooks) return;
+  const $ = (id) => document.getElementById(id);
+  const LSON = 'mk_books_first';
+  const enabled = () => { try { return localStorage.getItem(LSON) !== '0'; } catch { return true; } };
+  const setEnabled = (v) => { try { localStorage.setItem(LSON, v ? '1' : '0'); } catch {} };
+  const norm = (s) => String(s || '').toLowerCase().replace(/[\u064B-\u065F\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/[^\p{L}\p{N}\s]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const STOP = new Set('في من على الى إلى عن مع هل ما ماذا لماذا كيف هذا هذه ذلك التي الذي كان كانت يكون لم لن قد او أو ثم بين حتى كل قصه قصص موضوع فيديو'.split(' ').map(norm));
+  const toks = (s) => norm(s).split(' ').filter((w) => w.length > 2 && !STOP.has(w)).map((w) => w.replace(/^(ال|وال|بال|لل)/, ''));
+  const clip = (s, n) => { s = String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n) + '…' : s; };
+
+  /* ───── المراجع المنتقاة: [العنوان، المؤلف، الوفاة هـ، الفن، كلمات مفتاحية] ───── */
+  const CANON = [
+    ['القرآن الكريم', 'كلام الله تعالى', 0, 'قرآن', 'قرآن آيات سورة قصص الأنبياء موسى يوسف ابراهيم عيسى نوح'],
+    ['تفسير الطبري (جامع البيان)', 'ابن جرير الطبري', 310, 'تفسير', 'تفسير قرآن آيات اصحاب الكهف ذو القرنين قصص الأنبياء'],
+    ['تفسير القرآن العظيم', 'ابن كثير', 774, 'تفسير', 'تفسير قرآن آيات قصص الأنبياء الاسراء'],
+    ['صحيح البخاري', 'البخاري', 256, 'حديث', 'حديث سنة نبي غزوة صلح الحديبية الهجرة الاسراء المعراج فتح مكة'],
+    ['صحيح مسلم', 'مسلم بن الحجاج', 261, 'حديث', 'حديث سنة نبي فتن علامات الساعة'],
+    ['مسند الإمام أحمد', 'أحمد بن حنبل', 241, 'حديث', 'حديث مسند فتح القسطنطينية الحبشة'],
+    ['فتح الباري', 'ابن حجر العسقلاني', 852, 'حديث', 'شرح حديث بخاري سيرة'],
+    ['السيرة النبوية', 'ابن هشام (عن ابن إسحاق)', 213, 'سيرة', 'سيرة نبي مكة المدينة غزوة بدر احد الخندق الحديبية الهجرة الحبشة قريش'],
+    ['زاد المعاد في هدي خير العباد', 'ابن القيم', 751, 'سيرة', 'سيرة هدي نبي غزوات فتح مكة الحديبية'],
+    ['الروض الأنف', 'السهيلي', 581, 'سيرة', 'سيرة نبي شرح ابن هشام انساب'],
+    ['الطبقات الكبرى', 'ابن سعد', 230, 'تراجم', 'صحابة تراجم نبي سيرة تابعين'],
+    ['الشفا بتعريف حقوق المصطفى', 'القاضي عياض', 544, 'سيرة', 'شمائل نبي معجزات المغرب سبتة'],
+    ['دلائل النبوة', 'البيهقي', 458, 'سيرة', 'دلائل نبوة معجزات سيرة'],
+    ['أسد الغابة في معرفة الصحابة', 'ابن الأثير الجزري', 630, 'تراجم', 'صحابة تراجم'],
+    ['الإصابة في تمييز الصحابة', 'ابن حجر العسقلاني', 852, 'تراجم', 'صحابة تراجم'],
+    ['تاريخ الرسل والملوك (تاريخ الطبري)', 'ابن جرير الطبري', 310, 'تاريخ', 'تاريخ فتوح خلافة راشدين اموي عباسي اليرموك القادسية بيت المقدس عمر معركة'],
+    ['الكامل في التاريخ', 'ابن الأثير', 630, 'تاريخ', 'تاريخ حروب صليبية صلاح الدين حطين مغول سلاجقة اتابكة'],
+    ['البداية والنهاية', 'ابن كثير', 774, 'تاريخ', 'تاريخ سيرة خلفاء مغول هولاكو بغداد عين جالوت تتار مماليك فتن علامات الساعة قصص الأنبياء'],
+    ['تاريخ الإسلام', 'الذهبي', 748, 'تاريخ', 'تاريخ تراجم وفيات حوادث مغول بغداد'],
+    ['سير أعلام النبلاء', 'الذهبي', 748, 'تراجم', 'تراجم علماء ائمة احمد الشافعي مالك ابو حنيفة صحابة'],
+    ['مروج الذهب ومعادن الجوهر', 'المسعودي', 346, 'تاريخ', 'تاريخ بلدان امم عباسي حضارات'],
+    ['فتوح البلدان', 'البلاذري', 279, 'فتوح', 'فتوح بلدان شام عراق مصر مغرب اندلس فارس'],
+    ['فتوح مصر والمغرب والأندلس', 'ابن عبد الحكم', 257, 'فتوح', 'فتح مصر مغرب اندلس طارق موسى بن نصير عمرو بن العاص'],
+    ['المنتظم في تاريخ الأمم والملوك', 'ابن الجوزي', 597, 'تاريخ', 'تاريخ بغداد حوادث وفيات عباسي'],
+    ['تاريخ بغداد', 'الخطيب البغدادي', 463, 'تراجم', 'بغداد علماء تراجم بيت الحكمة'],
+    ['تاريخ مدينة دمشق', 'ابن عساكر', 571, 'تراجم', 'دمشق شام تراجم فتوح'],
+    ['وفيات الأعيان', 'ابن خلكان', 681, 'تراجم', 'تراجم اعيان علماء ملوك ايوبيين صلاح الدين'],
+    ['الفهرست', 'ابن النديم', 385, 'علوم', 'كتب وراقين ترجمة بيت الحكمة علماء ورق مكتبات'],
+    ['عيون الأنباء في طبقات الأطباء', 'ابن أبي أصيبعة', 668, 'علوم', 'اطباء ابن الهيثم ابن سينا علوم طب'],
+    ['إخبار العلماء بأخبار الحكماء', 'القفطي', 646, 'علوم', 'حكماء علماء فلاسفة ابن الهيثم'],
+    ['مقدمة ابن خلدون (العبر)', 'ابن خلدون', 808, 'تاريخ', 'حضارة عمران دول سقوط عصبية اقتصاد مجتمع مغرب'],
+    ['النوادر السلطانية والمحاسن اليوسفية', 'ابن شداد', 632, 'تاريخ', 'صلاح الدين حطين بيت المقدس حروب صليبية'],
+    ['الروضتين في أخبار الدولتين', 'أبو شامة', 665, 'تاريخ', 'نور الدين صلاح الدين صليبيين القدس'],
+    ['السلوك لمعرفة دول الملوك', 'المقريزي', 845, 'تاريخ', 'مماليك مصر عين جالوت قطز بيبرس مغول'],
+    ['المواعظ والاعتبار (الخطط المقريزية)', 'المقريزي', 845, 'تاريخ', 'مصر قاهرة خطط فاطميين اقتصاد مجاعة'],
+    ['النجوم الزاهرة', 'ابن تغري بردي', 874, 'تاريخ', 'مصر مماليك ملوك'],
+    ['حسن المحاضرة في تاريخ مصر والقاهرة', 'السيوطي', 911, 'تاريخ', 'مصر علماء مماليك العز بن عبد السلام'],
+    ['طبقات الشافعية الكبرى', 'السبكي', 771, 'تراجم', 'علماء شافعية العز بن عبد السلام ائمة'],
+    ['نفح الطيب من غصن الأندلس الرطيب', 'المقري التلمساني', 1041, 'اندلس', 'اندلس قرطبة غرناطة طارق بن زياد سقوط ملوك الطوائف'],
+    ['الإحاطة في أخبار غرناطة', 'لسان الدين بن الخطيب', 776, 'اندلس', 'غرناطة بني الاحمر اندلس'],
+    ['البيان المغرب في أخبار الأندلس والمغرب', 'ابن عذاري المراكشي', 712, 'اندلس', 'اندلس مغرب مرابطين موحدين فتح'],
+    ['روض القرطاس', 'ابن أبي زرع الفاسي', 726, 'مغرب', 'مغرب فاس مراكش مرابطين ادارسه يوسف بن تاشفين القرويين الزلاقة'],
+    ['المعجب في تلخيص أخبار المغرب', 'عبد الواحد المراكشي', 647, 'مغرب', 'مغرب مراكش موحدين مرابطين'],
+    ['الاستقصا لأخبار دول المغرب الأقصى', 'أحمد الناصري', 1315, 'مغرب', 'مغرب سعديين وادي المخازن مراكش مرابطين مرينيين علويين'],
+    ['نزهة الحادي بأخبار ملوك القرن الحادي', 'الإفراني', 1155, 'مغرب', 'سعديين وادي المخازن المنصور الذهبي'],
+    ['رحلة ابن بطوطة (تحفة النظار)', 'ابن بطوطة', 779, 'رحلات', 'رحلة طنجة هند افريقيا صين بلدان'],
+    ['معجم البلدان', 'ياقوت الحموي', 626, 'جغرافيا', 'بلدان مدن جغرافيا'],
+    ['الشقائق النعمانية في علماء الدولة العثمانية', 'طاشكبري زاده', 968, 'تراجم', 'عثمانيين محمد الفاتح القسطنطينية علماء'],
+    ['إحياء علوم الدين', 'أبو حامد الغزالي', 505, 'فكر', 'تزكية اخلاق فكر تصوف'],
+    ['درء تعارض العقل والنقل', 'ابن تيمية', 728, 'فكر', 'عقيدة عقل نقل فلسفة'],
+    ['العقود الدرية في مناقب ابن تيمية', 'ابن عبد الهادي', 744, 'تراجم', 'ابن تيمية شقحب تتار سجن'],
+    ['مناقب الإمام أحمد', 'ابن الجوزي', 597, 'تراجم', 'احمد بن حنبل فتنة خلق القران محنة'],
+    ['سيرة عمر بن عبد العزيز', 'ابن عبد الحكم', 257, 'تراجم', 'عمر بن عبد العزيز عدل اموي اصلاح'],
+    ['حاضر العالم الإسلامي', 'شكيب أرسلان', 1366, 'حديث', 'استعمار عالم اسلامي نهضة اوروبا'],
+    ['لماذا تأخر المسلمون ولماذا تقدم غيرهم', 'شكيب أرسلان', 1366, 'حديث', 'نهضة تأخر تقدم استعمار اصلاح'],
+    ['تاريخ الدولة العلية العثمانية', 'محمد فريد بك', 1338, 'حديث', 'عثمانيين خلافة سقوط الخلافة اتاتورك']
+  ];
+  const canonLine = (b) => `${b[0]} — ${b[1]}${b[2] ? ' (ت ' + b[2] + 'هـ)' : ''} [${b[3]}]`;
+  function canonMatch(query, n) {
+    const q = toks(query); if (!q.length) return [];
+    return CANON.map((b) => { const hay = norm(b[0] + ' ' + b[1] + ' ' + b[4]); let s = 0; q.forEach((w) => { if (hay.includes(w)) s += 1 + (norm(b[0]).includes(w) ? 1.5 : 0); }); return { b, s }; })
+      .filter((x) => x.s > 0).sort((a, c) => c.s - a.s).slice(0, n || 6).map((x) => x.b);
+  }
+  function randomCanon(n) { const a = CANON.filter((b) => b[3] !== 'قرآن').slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a.slice(0, n); }
+
+  /* ───── ويكي مصدر + archive.org (CORS مفتوح) ───── */
+  async function getJson(url, ms) {
+    const ac = new AbortController(); const to = setTimeout(() => ac.abort(), ms || 9000);
+    try { const r = await fetch(url, { signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return await r.json(); } finally { clearTimeout(to); }
+  }
+  const stripHtml = (h) => String(h || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&#(\d+);/g, (m, n) => { n = +n; return (n === 8203 || n === 8204 || n === 8205 || n === 8206 || n === 8207) ? '' : n === 160 ? ' ' : String.fromCharCode(n); }).replace(/[\u200b-\u200f\u202a-\u202e]/g, '').replace(/&nbsp;|&#160;/g, ' ').replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\s+/g, ' ').trim();
+  async function wsSearch(q, n) {
+    const d = await getJson('https://ar.wikisource.org/w/api.php?action=query&list=search&srnamespace=0&format=json&origin=*&srlimit=' + (n || 6) + '&srsearch=' + encodeURIComponent(q), 9000);
+    return ((d.query && d.query.search) || []).map((r) => ({ title: r.title, snippet: clip(stripHtml(r.snippet), 220) }));
+  }
+  async function wsText(title, max) {
+    const d = await getJson('https://ar.wikisource.org/w/api.php?action=parse&prop=text&disabletoc=1&format=json&origin=*&page=' + encodeURIComponent(title), 10000);
+    let t = stripHtml(d.parse && d.parse.text && d.parse.text['*']); t = t.replace(/^.*?(?:→|←)\s*/, '').replace(/\.mw-parser-output[^}]*\}/g, ' ');
+    return clip(t, max || 800);
+  }
+  async function archiveSearch(q, n) {
+    const qq = `(title:(${q}) OR subject:(${q})) AND language:ara AND mediatype:texts`;
+    const d = await getJson('https://archive.org/advancedsearch.php?output=json&rows=' + (n || 5) + '&sort%5B%5D=downloads+desc&fl%5B%5D=identifier&fl%5B%5D=title&fl%5B%5D=creator&q=' + encodeURIComponent(qq), 9000);
+    return ((d.response && d.response.docs) || []).map((x) => ({ title: clip(Array.isArray(x.title) ? x.title[0] : x.title, 90), creator: clip(Array.isArray(x.creator) ? x.creator[0] : x.creator, 50), id: x.identifier }));
+  }
+  const settled = (p, ms) => Promise.race([p.catch(() => null), new Promise((r) => setTimeout(() => r(null), ms))]);
+
+  /* ───── السياق الذي يُحقن في طلب الباحث/الكاتب ───── */
+  async function context(query, opts) {
+    opts = opts || {}; const q = String(query || '').trim(); const out = { text: '', books: [], excerpts: [], scans: [], used: [] };
+    if ((!enabled() && !opts.force) || opts.off) return out;
+    let books = q ? canonMatch(q, 6) : [];
+    if (books.length < 4) books = books.concat(randomCanon(4 - books.length));
+    out.books = books;
+    const deadline = opts.timeout || 8000;
+    const [ws, ar] = q ? await Promise.all([settled(Promise.all([wsSearch(q, 6), wsSearch(q + ' ' + String(books[0] ? books[0][0] : '').split(/[ (]/).slice(0, 2).join(' '), 5).catch(() => [])]).then((v) => { const seen = new Set(); return v[0].concat(v[1] || []).filter((r) => !seen.has(r.title) && seen.add(r.title)); }), deadline), settled(archiveSearch(q.split(/\s+/).slice(0, 4).join(' '), 4), deadline)]) : [null, null];
+    if (ws && ws.length) {
+      const isBook = (r) => /\//.test(r.title) || /تاريخ|البداية|الطبري|سيرة|الكامل|تفسير|نفح|الاستقصا|المقدمة/.test(r.title);
+      const rank = (r) => (/^(مجلة|جريدة|صحيفة)/.test(r.title) ? 2 : /البداية والنهاية|تاريخ الطبري|سير أعلام|الكامل في التاريخ|نفح الطيب|الاستقصا|المقدمة|الطبقات|تاريخ الإسلام|السيرة/.test(r.title) ? 0 : 1);
+      ws.sort((x, y) => rank(x) - rank(y));
+      out.excerpts = ws.filter(isBook).slice(0, 4).concat(ws.filter((r) => !isBook(r)).slice(0, 1));
+      if (opts.deep && out.excerpts[0]) { const t = await settled(wsText(out.excerpts[0].title, 700), 7000); if (t) out.excerpts[0].text = t; }
+    }
+    if (ar && ar.length) out.scans = ar.slice(0, 4);
+    const L = [];
+    L.push('══ المكتبة العربية الإسلامية — المصدر الأول (ابدأ منها) ══');
+    L.push('كتب مرجعية قريبة من الموضوع:'); out.books.forEach((b) => L.push('- ' + canonLine(b)));
+    if (out.excerpts.length) { L.push('مقتطفات حقيقية من نصوص الكتب (ويكي مصدر العربية):'); out.excerpts.forEach((e) => L.push(`- «${e.title}»: ${e.text ? clip(e.text, 700) : e.snippet}`)); }
+    if (out.scans.length) { L.push('نسخ ممسوحة متاحة (archive.org): ' + out.scans.map((s) => `${s.title}${s.creator ? ' — ' + s.creator : ''}`).join(' | ')); }
+    L.push('التعليمات: اجعل هذه الكتب أصل الموضوع والعناوين والمعلومات؛ سمِّ الكتاب والمؤلف لكل معلومة مهمة؛ لا تنسب إلى كتاب ما ليس فيه ولا تختلق نصاً أو حديثاً؛ وإن اختلفت الروايات فاذكر الخلاف؛ وما لم تجده فيها فاذكر أن مصدره خارجها.');
+    out.text = L.join('\n'); out.used = ['canon'].concat(out.excerpts.length ? ['wikisource'] : [], out.scans.length ? ['archive.org'] : []);
+    return out;
+  }
+
+  /* ───── بنك المواضيع: شاب عربي مسلم ثوري معتز بدينه (يعمل بلا إنترنت) ───── */
+  const H = 'documentary', I = 'islamic_stories';
+  const SEEDS = [
+    ['سقوط بغداد 656هـ: كيف ماتت عاصمة الخلافة في أسابيع؟', 'حصار هولاكو لبغداد سنة 656هـ وأسباب السقوط الحقيقية', 'البداية والنهاية لابن كثير؛ تاريخ الإسلام للذهبي؛ الحوادث الجامعة لابن الفوطي', 'الأسباب الداخلية قبل الطوفان (الانقسام وإهمال الجند والتحالفات)، وما يُنسب لابن العلقمي مع بيان الخلاف فيه.', H],
+    ['عين جالوت: المعركة التي أوقفت المغول بعد أن ظنّ العالم أنهم لا يُهزمون', 'معركة عين جالوت سنة 658هـ وكيف توحّد الصف بعد الانهيار', 'البداية والنهاية؛ السلوك للمقريزي', 'من الهزيمة الساحقة إلى النصر خلال سنتين: القيادة والوحدة وقرار المواجهة.', H],
+    ['مراكش: كيف وُلدت مدينتك على يد يوسف بن تاشفين؟', 'تأسيس مراكش على يد المرابطين وصعود دولة من الصحراء', 'روض القرطاس لابن أبي زرع؛ الاستقصا للناصري؛ المعجب للمراكشي', 'قصة المدينة التي نسكنها: من معسكر إلى عاصمة إمبراطورية تمتد إلى الأندلس.', H],
+    ['الزلاقة 479هـ: كيف أنقذ المرابطون الأندلس بمعركة واحدة؟', 'معركة الزلاقة وعبور يوسف بن تاشفين لنجدة الأندلس', 'روض القرطاس؛ الاستقصا؛ الكامل لابن الأثير', 'وحدة العدوتين: لماذا استغاث أمراء الطوائف بالمغرب وماذا تغيّر بعد النصر.', H],
+    ['وادي المخازن 1578: معركة الملوك الثلاثة التي غيّرت وجه المغرب', 'معركة وادي المخازن وانتصار السعديين على البرتغال', 'الاستقصا للناصري؛ نزهة الحادي للإفراني', 'يوم مات فيه ثلاثة ملوك وانتهى حلم البرتغال بغزو المغرب.', H],
+    ['فتح القسطنطينية: بشارة النبي ﷺ وكيف حقّقها محمد الفاتح بعد قرون', 'فتح القسطنطينية سنة 857هـ والحديث الوارد فيه', 'مسند الإمام أحمد (الحديث)؛ الشقائق النعمانية لطاشكبري زاده', 'ثماني قرون من المحاولات ثم إعداد الفاتح: العلم والمدافع والتخطيط.', H],
+    ['اليرموك: معركة الخطة التي كسرت أكبر جيوش الدنيا', 'معركة اليرموك سنة 15هـ وقيادة خالد بن الوليد', 'تاريخ الطبري؛ فتوح البلدان للبلاذري؛ البداية والنهاية', 'كيف تغلّبت الخطة والانضباط على التفوق العددي، مع التحفظ على الأرقام المختلف فيها.', H],
+    ['حطين: كيف استرد صلاح الدين القدس؟ ولماذا لم يستعدها غيره قبله؟', 'معركة حطين 583هـ وفتح بيت المقدس', 'النوادر السلطانية لابن شداد؛ الروضتين لأبي شامة؛ الكامل لابن الأثير', 'التحرير بدأ بتوحيد الشام ومصر قبل أي معركة: وحدة الصف قبل ساحة الحرب.', H],
+    ['العهدة العمرية: كيف دخل عمر بن الخطاب القدس؟', 'فتح بيت المقدس وكتاب الأمان لأهل إيلياء', 'تاريخ الطبري؛ البداية والنهاية', 'عدل الفاتح المسلم في مقابل ما سبقه وما تلاه من احتلالات للمدينة.', H],
+    ['الإمام أحمد وفتنة خلق القرآن: رجل واحد في وجه السلطان', 'محنة الإمام أحمد بن حنبل في عهد المأمون والمعتصم', 'سير أعلام النبلاء؛ مناقب الإمام أحمد لابن الجوزي؛ تاريخ الطبري', 'الثبات على الحق أمام قوة الدولة، وكيف حفظ الله به عقيدة الأمة.', H],
+    ['العز بن عبد السلام: العالم الذي باع أمراء المماليك في المزاد', 'موقف سلطان العلماء من أمراء المماليك ورحلته إلى مصر', 'طبقات الشافعية الكبرى للسبكي؛ حسن المحاضرة للسيوطي؛ البداية والنهاية', 'قوة الكلمة حين يقف العالم للحاكم، ودوره في تعبئة الأمة قبل عين جالوت.', H],
+    ['ابن خلدون: لماذا تسقط الحضارات؟ وهل نحن في الدورة نفسها؟', 'نظرية العمران والعصبية وسقوط الدول في المقدمة', 'مقدمة ابن خلدون (العبر)', 'قراءة المقدمة بعين الشاب المعاصر: الأخلاق والاقتصاد والعصبية في صعود الدول وسقوطها.', H],
+    ['بيت الحكمة: ما الحقيقة وما الأسطورة؟', 'بيت الحكمة في بغداد وحركة الترجمة والعلوم', 'الفهرست لابن النديم؛ تاريخ الطبري؛ تاريخ بغداد للخطيب', 'ما الذي كان فيه حقاً؟ وكيف نبني اليوم حركة علم لا تكتفي بالنقل؟', H],
+    ['ابن الهيثم: الرجل الذي علّم العالم كيف يرى', 'ابن الهيثم وكتاب المناظر والمنهج التجريبي', 'عيون الأنباء لابن أبي أصيبعة؛ إخبار العلماء للقفطي؛ كتاب المناظر', 'من البصرة إلى القاهرة: كيف سبق العلماء المسلمون الغرب بمنهج التجربة.', H],
+    ['فاطمة الفهرية: المرأة التي بنت أقدم جامعة في العالم', 'تأسيس جامع القرويين بفاس على يد فاطمة الفهرية', 'روض القرطاس لابن أبي زرع؛ الاستقصا للناصري', 'امرأة مسلمة أوقفت مالها للعلم فصارت منارة تعلّم منها العالم.', H],
+    ['ابن بطوطة: ثلاثون سنة على ظهر العالم', 'رحلة ابن بطوطة من طنجة إلى الهند والصين وإفريقيا', 'رحلة ابن بطوطة (تحفة النظار)', 'عالم إسلامي واسع بلا حدود: ماذا رأى؟ وكيف عاش في عالم تجمعه اللغة والدين.', H],
+    ['عمر بن عبد العزيز: كيف أصلح دولة في سنتين ونصف؟', 'إصلاحات عمر بن عبد العزيز ومظالم بني أمية', 'سيرة عمر بن عبد العزيز لابن عبد الحكم؛ البداية والنهاية', 'الإصلاح من القمة: ما الذي فعله خطوة بخطوة، وما الروايات المبالغ فيها.', H],
+    ['الأندلس: ثمانية قرون من الحضارة… وكيف ضاعت؟', 'من ملوك الطوائف إلى سقوط غرناطة سنة 897هـ', 'نفح الطيب للمقري؛ الإحاطة لابن الخطيب؛ البيان المغرب لابن عذاري', 'الفرقة والاستقواء بالعدو: دروس لا تنتهي، وما بعد السقوط من محاكم التفتيش.', H],
+    ['طارق بن زياد: أحرق السفن حقاً؟ وهل خطبته المشهورة صحيحة؟', 'فتح الأندلس سنة 92هـ بين الرواية والتحقيق', 'نفح الطيب؛ فتوح مصر والمغرب لابن عبد الحكم؛ البيان المغرب', 'نقارن الروايات ونبيّن ما اختُلف في ثبوته: لنعتز بتاريخنا دون أن نروي له ما لم يقع.', H],
+    ['الحشاشين: أسطورة القتلة الغامضين بين الكتب والواقع', 'طائفة الإسماعيلية النزارية وقلاع ألموت', 'الكامل لابن الأثير؛ البداية والنهاية؛ تاريخ جهانكشاي للجويني', 'تفكيك الأسطورة التي صنعتها الروايات الصليبية والمستشرقة وما بقي من الحقيقة.', H],
+    ['الإسراء والمعراج: ما الثابت في الصحيح وما الشائع بين الناس؟', 'الإسراء والمعراج في القرآن والسنة الصحيحة', 'صحيح البخاري ومسلم؛ فتح الباري؛ تفسير ابن كثير', 'نميّز الثابت من الشائع بالدليل، ونستخلص رسالة الحدث للأمة.', I],
+    ['صلح الحديبية: كيف تحوّلت «الهزيمة الظاهرة» إلى فتح مبين؟', 'صلح الحديبية سنة 6هـ وشروطه وأثره', 'صحيح البخاري؛ سيرة ابن هشام؛ زاد المعاد لابن القيم', 'التخطيط بعيد المدى وصبر القيادة: كيف يُقرأ الصلح بعين الاستراتيجية.', I],
+    ['هجرة الحبشة: لماذا اختار النبي ﷺ أرض النجاشي؟', 'الهجرة الأولى إلى الحبشة وحوار جعفر بن أبي طالب مع النجاشي', 'سيرة ابن هشام؛ مسند الإمام أحمد', 'أول مشروع لحماية الدين والمستضعفين: اختيار الملاذ وصناعة التحالف.', I],
+    ['غزوة الخندق: كيف كُسر تحالف الأحزاب بفكرة من سلمان؟', 'غزوة الأحزاب والخندق سنة 5هـ', 'سيرة ابن هشام؛ البداية والنهاية؛ صحيح البخاري', 'عبقرية الدفاع والتحمل تحت الحصار، وكيف تفكك الحلف بالتدبير والصبر.', I],
+    ['فتح مكة: العفو في لحظة القوة', 'فتح مكة سنة 8هـ وموقف النبي ﷺ من أهلها', 'صحيح البخاري؛ سيرة ابن هشام؛ زاد المعاد', 'قوة الأخلاق بعد النصر: ما الذي قيل وما الذي فُعل؟', I],
+    ['أصحاب الكهف في القرآن: ماذا قال المفسرون وماذا لم يقولوا؟', 'قصة أصحاب الكهف بين نصّ القرآن وروايات المفسرين', 'تفسير الطبري؛ تفسير ابن كثير', 'الفرق بين ما ثبت في الآيات وما دخل من الإسرائيليات، وفتية آمنوا بربهم في زمن الطغيان.', I],
+    ['ذو القرنين: من هو؟ وماذا قال علماء التفسير؟', 'ذو القرنين في سورة الكهف وأقوال المفسرين في شخصيته', 'تفسير الطبري؛ تفسير ابن كثير', 'نعرض الخلاف بأمانة ونستخرج الدروس: القوة المقرونة بالعدل والإيمان.', I],
+    ['لماذا تأخر المسلمون ولماذا تقدم غيرهم؟ بعد تسعين عاماً من كتاب شكيب أرسلان', 'قراءة معاصرة لكتاب شكيب أرسلان في أسباب التأخر والنهضة', 'لماذا تأخر المسلمون ولماذا تقدم غيرهم؛ حاضر العالم الإسلامي', 'مصدر حديث: ما الذي تغيّر وما الذي بقي، وما شروط النهضة التي رآها.', H],
+    ['كيف سقطت الخلافة العثمانية؟ ما لم تقله المناهج', 'إلغاء الخلافة سنة 1924 وما سبقه من أحداث', 'تاريخ الدولة العلية العثمانية لمحمد فريد بك؛ مجلة المنار لرشيد رضا', 'مصادر حديثة: الأسباب الداخلية والخارجية وردود فعل العلماء والشعوب.', H],
+    ['عبد الكريم الخطابي: كيف هزم رجل الريف جيشاً أوروبياً في أنوال؟', 'ثورة الريف المغربية 1921 وقيادة محمد بن عبد الكريم الخطابي', 'مصادر حديثة موثقة (مذكرات ودراسات تاريخية) — يُتحقق من كل رقم', 'ثائر مغربي عالم بالشرع قاد مقاومة ملهمة: التخطيط والإيمان والصمود.', H]
+  ].map((x) => ({ title: x[0], topic: x[1], source: x[2], angle: x[3], genre: x[4] }));
+
+  /* ───── واجهة اختيار من بنك المواضيع ───── */
+  function useSeed(s) {
+    const inp = $('topicInput'); if (inp) { inp.value = s.topic; inp.dispatchEvent(new Event('input', { bubbles: true })); inp.dispatchEvent(new Event('change', { bubbles: true })); }
+    const g = $('genreSelect'); try { const has = [...g.options].some((o) => o.value === s.genre); if (g && has) { g.value = s.genre; g.dispatchEvent(new Event('change', { bubbles: true })); } } catch {}
+    try { window.MkEngine && window.MkEngine.showTitles({ title: s.title, altTitles: [], thumbText: '' }); } catch {}
+    try { window.showToast && window.showToast('✅ وُضع الموضوع: ' + clip(s.title, 50)); } catch {}
+  }
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function renderSeeds(el, items) {
+    el.innerHTML = items.map((s, i) => `<div style="padding:8px 0;border-top:1px dashed rgba(255,255,255,.1)"><div style="font-weight:800;color:#fde68a">${esc(s.title)}</div><div style="color:#cbd5e1;font-size:11px;margin:2px 0">${esc(s.angle)}</div><div style="color:#93c5fd;font-size:10.5px">📖 ${esc(s.source)}</div><button type="button" data-i="${i}" style="margin-top:4px;background:#f59e0b;color:#1c1917;font-weight:800;border-radius:8px;padding:3px 10px;font-size:11px">استخدم هذا الموضوع</button></div>`).join('');
+    el.querySelectorAll('button[data-i]').forEach((b) => { b.onclick = () => useSeed(items[+b.dataset.i]); });
+  }
+  async function aiMore(el, setMsg) {
+    if (!window.MkIdeas || !window.MkIdeas.generate) { setMsg('وحدة الأفكار غير جاهزة'); return; }
+    setMsg('⏳ الباحث يستخرج مواضيع جديدة من الكتب…');
+    try {
+      const r = await window.MkIdeas.generate('تاريخ وسير ودين إسلامي من الكتب العربية الإسلامية من منظور شاب عربي مسلم ثوري معتز بدينه', { count: 10, genre: 'islamic_stories', onStatus: setMsg });
+      const items = r.items.map((x) => ({ title: x.title, topic: x.topic, source: x.source || 'الكتب العربية الإسلامية', angle: x.angle || x.hook || '', genre: 'islamic_stories' }));
+      renderSeeds(el, items); setMsg(`✅ ${items.length} موضوعاً جديداً من الباحث`);
+    } catch (e) { setMsg('⚠️ ' + (e && e.message || e) + ' — استعمل البنك الجاهز أدناه'); }
+  }
+  window.MkBooks = { enabled, setEnabled, CANON, SEEDS, canonMatch, context, wsSearch, wsText, archiveSearch, useSeed, renderSeeds, aiMore };
+})();
+
+</script>
+<script>
+/* ============================================================================
+ * studio-charter.js — ميثاق الفريق وذاكرة التعلّم (window.MkCharter)
+ * يُحقن في طلبات كل الوكلاء (الباحث، العناوين، الكاتب، المخرج، المدير وفريق الأدوار):
+ *   - الهوية التحريرية: شاب عربي مسلم ثوري الفكر، معتز بدينه، المصدر الأول عنده الكتب العربية الإسلامية.
+ *   - دروس يعلّمها المدير للفريق (تُحفظ في المتصفح وتُحقن لكل وكيل حسب نطاقها).
+ * ========================================================================== */
+(function () {
+  'use strict';
+  if (window.MkCharter) return;
+  const $ = (id) => document.getElementById(id);
+  const LS = 'mk_lessons', LSON = 'mk_charter_on';
+  const IDENTITY = `══ ميثاق الفريق (يلتزم به كل وكيل في كل مهمة) ══
+الهوية: قناتنا يصنعها شاب عربي مسلم، ثوري الفكر، معتزّ بدينه وتاريخه وأمّته. «ثوري» عندنا يعني: يكسر الصور النمطية والروايات المشوّهة (الاستشراقية والاستعمارية والمتعالية) بالدليل والحجة، ويوقظ الوعي والهمة والثقة بالنفس، ويخاطب الشاب المسلم بعزّة وعمق دون اعتذار ولا تذلّل. لا سبّ، ولا تحريض على العنف أو الكراهية، ولا طائفية.
+المصدر الأول: الكتب العربية الإسلامية الأصيلة (القرآن وتفسيره، كتب السنة، السيرة، التاريخ والتراجم كالطبري وابن كثير وابن الأثير والذهبي وابن خلدون والمقريزي وكتب المغرب والأندلس…). نبدأ منها ونسمّي الكتاب والمؤلف، ثم نستكمل بمراجع حديثة موثوقة للتوثيق والمقارنة. باحث المواضيع هو من يقترح المواضيع والعناوين انطلاقاً منها.
+الأمانة: لا نختلق نصاً ولا حديثاً ولا حواراً ولا رقماً؛ نميّز الصحيح من الضعيف والموضوع، ونذكر الخلاف حين يوجد، ونتحفظ على الروايات الضعيفة. لا نصوّر الأنبياء والملائكة والصحابة بوجه أو جسد (نرسم المكان والآثار والمخطوطات والظلال).
+مجالنا القادم: الدين والتاريخ الديني والإسلامي وما يرتبط به من حضارة ونهضة.`;
+  const DEFAULTS = [
+    { id: 'd1', scope: 'topics', t: 'ابحث أولاً في الكتب العربية الإسلامية (ويكي مصدر، archive.org، المراجع الكلاسيكية) واجعلها المصدر، واقترح العناوين والمواضيع منها مع ذكر اسم الكتاب والمؤلف.', builtin: true },
+    { id: 'd2', scope: 'writer', t: 'اكتب بصوت شاب عربي مسلم ثوري يعتز بدينه: ثقة وعزّة وعمق، بالاستناد إلى نصوص الكتب العربية الإسلامية (اذكر «قال ابن كثير في البداية والنهاية…» حين يناسب)، ودون تحريض أو اختلاق.', builtin: true },
+    { id: 'd3', scope: 'all', t: 'المواضيع القادمة في الدين والتاريخ الديني (السيرة، القرآن وقصصه، الفتوح والحضارة، العلماء والمصلحون، المغرب والأندلس).', builtin: true }
+  ];
+  let lessons = []; try { lessons = JSON.parse(localStorage.getItem(LS) || 'null'); } catch {}
+  if (!Array.isArray(lessons)) lessons = DEFAULTS.map((x) => Object.assign({}, x));
+  const save = () => { try { localStorage.setItem(LS, JSON.stringify(lessons)); } catch {} };
+  const on = () => { try { return localStorage.getItem(LSON) !== '0'; } catch { return true; } };
+  const setOn = (v) => { try { localStorage.setItem(LSON, v ? '1' : '0'); } catch {} };
+  const SCOPES = { all: 'كل الوكلاء', topics: 'الباحث والعناوين', writer: 'الكاتب والمخرج' };
+  const scopeFor = (role) => (role === 'title' ? 'topics' : role === 'main' ? 'writer' : role || 'all');
+
+  function lessonsText(scope) { const l = lessons.filter((x) => x.scope === 'all' || x.scope === scope); return l.length ? '\nدروس علّمها المدير للفريق (التزم بها):\n' + l.map((x, i) => `${i + 1}. ${x.t}`).join('\n') : ''; }
+  function block(scope) { return on() ? IDENTITY + lessonsText(scope) : ''; }
+  /* يضيف الميثاق في أول الطلب النصي لأي وكيل (يتخطى الطلبات الصغيرة والمساعدة) */
+  function wrap(prompt, opts) {
+    prompt = String(prompt == null ? '' : prompt); if (!on() || prompt.length < 150) return prompt;
+    const role = opts && opts.role; if (role === 'aux' || (opts && (opts.noCharter || opts.videoUrl || opts._video))) return prompt;
+    return block(scopeFor(role)) + '\n\n' + prompt;
+  }
+  function add(text, scope) { text = String(text || '').trim().slice(0, 600); if (!text) return null; const x = { id: 'u' + Date.now().toString(36), scope: SCOPES[scope] ? scope : 'all', t: text }; lessons.push(x); save(); return x; }
+  function remove(id) { lessons = lessons.filter((x) => x.id !== id); save(); }
+  function reset() { lessons = DEFAULTS.map((x) => Object.assign({}, x)); save(); }
+
+  /* ───── الواجهة: «🧠 تعليم الفريق» ───── */
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  function render(box) {
+    const B = window.MkBooks;
+    const rows = lessons.map((x) => `<div style="display:flex;gap:6px;align-items:flex-start;padding:4px 0;border-top:1px dashed rgba(255,255,255,.08)"><span style="flex:0 0 auto;font-size:10px;background:rgba(245,158,11,.18);color:#fcd34d;border-radius:6px;padding:1px 6px">${SCOPES[x.scope] || x.scope}</span><span style="flex:1;font-size:11px;color:#e2e8f0;line-height:1.7">${esc(x.t)}</span><button type="button" data-del="${x.id}" title="حذف" style="color:#f87171;font-size:12px">✕</button></div>`).join('');
+    box.innerHTML = `<summary style="cursor:pointer;font-weight:800;color:#fcd34d;font-size:12px">🧠 تعليم الفريق: الهوية والمصدر والدروس</summary>
+      <div style="margin-top:8px;font-size:11px;line-height:1.8;color:#cbd5e1">الباحث والكاتب والمخرج والمدير وكل الوكلاء يعملون بميثاق واحد: <b style="color:#fde68a">شاب عربي مسلم ثوري معتز بدينه</b>، والمصدر الأول <b style="color:#fde68a">الكتب العربية الإسلامية</b>.</div>
+      <div style="display:flex;gap:14px;flex-wrap:wrap;margin:8px 0;font-size:11px;color:#e2e8f0"><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="mkChOn" ${on() ? 'checked' : ''}> تفعيل الميثاق والدروس لكل الوكلاء</label><label style="display:flex;gap:5px;align-items:center"><input type="checkbox" id="mkBkOn" ${B && B.enabled() ? 'checked' : ''}> الكتب الإسلامية مصدراً أول للباحث والكاتب</label></div>
+      <div>${rows}</div>
+      <div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><input id="mkLessonTxt" placeholder="علّم الفريق درساً جديداً (يتذكره كل وكيل)…" style="flex:1 1 220px;background:#07090e;border:1px solid rgba(255,255,255,.12);border-radius:10px;padding:6px 10px;color:#e2e8f0;font-size:11px"><select id="mkLessonScope" style="background:#07090e;border:1px solid rgba(255,255,255,.12);border-radius:10px;color:#fcd34d;font-size:11px;padding:4px 6px"><option value="all">كل الوكلاء</option><option value="topics">الباحث والعناوين</option><option value="writer">الكاتب والمخرج</option></select><button type="button" id="mkLessonAdd" style="background:#f59e0b;color:#1c1917;font-weight:800;border-radius:10px;padding:5px 12px;font-size:11px">＋ علّمهم</button></div>
+      <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap"><button type="button" id="mkSeedsBtn" style="background:#1d4ed8;color:#fff;font-weight:800;border-radius:10px;padding:6px 12px;font-size:11px">📖 مواضيع الدين والتاريخ من الكتب</button><button type="button" id="mkSeedsAI" style="background:#334155;color:#fde68a;font-weight:800;border-radius:10px;padding:6px 12px;font-size:11px">🔎 اجعل الباحث يستخرج 10 جديدة من الكتب</button><button type="button" id="mkLessonReset" style="color:#94a3b8;font-size:10px;text-decoration:underline">استرجاع الدروس الأصلية</button></div>
+      <div id="mkSeedsMsg" style="margin-top:6px;font-size:11px;color:#fcd34d"></div><div id="mkSeedsList" style="margin-top:4px"></div>`;
+    box.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => { remove(b.dataset.del); render(box); }; });
+    $('mkChOn').onchange = (e) => setOn(e.target.checked);
+    $('mkBkOn').onchange = (e) => { if (B) B.setEnabled(e.target.checked); };
+    $('mkLessonAdd').onclick = () => { const t = $('mkLessonTxt').value; const sc = $('mkLessonScope').value; if (add(t, sc)) { render(box); try { window.showToast && window.showToast('🧠 تعلّم الفريق الدرس الجديد'); } catch {} } };
+    $('mkLessonTxt').onkeydown = (e) => { if (e.key === 'Enter') $('mkLessonAdd').click(); };
+    $('mkLessonReset').onclick = () => { reset(); render(box); };
+    const msg = (m) => { const e = $('mkSeedsMsg'); if (e) e.textContent = m; };
+    $('mkSeedsBtn').onclick = () => { if (!B) return; msg(`📖 ${B.SEEDS.length} موضوعاً جاهزاً من الكتب — اضغط «استخدم» لوضعه في خانة الموضوع`); B.renderSeeds($('mkSeedsList'), B.SEEDS); };
+    $('mkSeedsAI').onclick = async () => { if (!B) return; const b = $('mkSeedsAI'); b.disabled = true; try { await B.aiMore($('mkSeedsList'), msg); } finally { b.disabled = false; } };
+  }
+  function mount() {
+    if ($('mkTeamBox')) return true; const anchor = $('mkEngineRow') || $('pipelineStatus'); if (!anchor || !anchor.parentNode) return false;
+    const box = document.createElement('details'); box.id = 'mkTeamBox';
+    box.style.cssText = 'grid-column:1/-1;width:100%;box-sizing:border-box;margin:10px 0;padding:10px 12px;border:1px solid rgba(245,158,11,.4);border-radius:14px;background:rgba(245,158,11,.06)';
+    anchor.parentNode.insertBefore(box, anchor.nextSibling); render(box); return true;
+  }
+  let tries = 0; const iv = setInterval(() => { try { if (mount() || ++tries > 60) clearInterval(iv); } catch { if (++tries > 60) clearInterval(iv); } }, 500);
+
+  window.MkCharter = { IDENTITY, block, wrap, add, remove, reset, lessons: () => lessons.slice(), on, setOn, mount };
+})();
+
+</script>
+<script>
+/* ============================================================================
+ * studio-lib.js — مشاهد «مكتبة Lemo-Opuscar» المتحركة بين الصور (window.MkLib)
+ * رسوم بيانية/زمنية/اقتباس حركي/عدّاد/كشف موضعي/قبل-بعد، تُرسم فوق صورة المشهد بألوان الأسلوب المختار.
+ * التوقيت مرتبط بكلمات التعليق (atWord) بدقة الملّي ثانية، والكابتشن الكاريوكي يبقى فوقها.
+ * ========================================================================== */
+(function () {
+  'use strict';
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const E = {
+    out: (t) => 1 - Math.pow(1 - clamp(t, 0, 1), 3),
+    expo: (t) => (t >= 1 ? 1 : 1 - Math.pow(2, -10 * clamp(t, 0, 1))),
+    inOut: (t) => 0.5 - Math.cos(Math.PI * clamp(t, 0, 1)) / 2,
+    back: (t) => { t = clamp(t, 0, 1); const c1 = 1.8, c3 = c1 + 1; return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2); }
+  };
+  const KINDS = ['quote', 'stat', 'timeline', 'chart', 'locator', 'split'];
+  const THEMES = {
+    dossier: { bg: '#f3ede0', fg: '#111827', accent: '#d9a406', mode: 'light' }, parchment: { bg: '#faf4e8', fg: '#1e1b18', accent: '#d97706', mode: 'light' },
+    board: { bg: '#0f291e', fg: '#f8fafc', accent: '#fde047', mode: 'dark' }, gilded: { bg: '#16110a', fg: '#fef3c7', accent: '#f59e0b', mode: 'dark' },
+    paper: { bg: '#eae4d7', fg: '#18181b', accent: '#dc2626', mode: 'light' }, swiss: { bg: '#f4f4f0', fg: '#09090b', accent: '#ef4444', mode: 'light' },
+    blueprint: { bg: '#0a2540', fg: '#e0f2fe', accent: '#38bdf8', mode: 'dark' }, comic: { bg: '#fffbeb', fg: '#0f172a', accent: '#f97316', mode: 'light' },
+    retro: { bg: '#130b29', fg: '#f8fafc', accent: '#22d3ee', mode: 'dark' }, film: { bg: '#11100e', fg: '#e7e5e4', accent: '#e8b84a', mode: 'dark' },
+    hud: { bg: '#040b17', fg: '#e2e8f0', accent: '#06b6d4', mode: 'dark' }, neon: { bg: '#070312', fg: '#f8fafc', accent: '#ec4899', mode: 'dark' },
+    isometric: { bg: '#0f172a', fg: '#f8fafc', accent: '#10b981', mode: 'dark' }, radar: { bg: '#04120c', fg: '#dcfce7', accent: '#22c55e', mode: 'dark' },
+    datamap: { bg: '#0b1322', fg: '#f8fafc', accent: '#fbbf24', mode: 'dark' }
+  };
+  function themeFor(name) { return THEMES[name] || THEMES.datamap; }
+  const FONT = '"Cairo","Segoe UI",Tahoma,sans-serif';
+  function rgba(hex, a) { const h = String(hex).replace('#', ''); const n = parseInt(h.length === 3 ? h.replace(/./g, '$&$&') : h, 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; }
+  function rr(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
+  function fit(c, text, weight, size, maxW, minSize) { let s = size; c.font = `${weight} ${s}px ${FONT}`; while (c.measureText(text).width > maxW && s > (minSize || 12)) { s -= 2; c.font = `${weight} ${s}px ${FONT}`; } return s; }
+  function panel(c, x, y, w, h, th, alpha) {
+    c.save(); c.shadowColor = 'rgba(0,0,0,0.45)'; c.shadowBlur = h * 0.12; c.shadowOffsetY = h * 0.04;
+    c.fillStyle = rgba(th.bg, alpha == null ? 0.9 : alpha); rr(c, x, y, w, h, Math.min(18, h * 0.12)); c.fill(); c.restore();
+    c.save(); c.strokeStyle = rgba(th.accent, 0.85); c.lineWidth = Math.max(2, h * 0.012); rr(c, x, y, w, h, Math.min(18, h * 0.12)); c.stroke(); c.restore();
+  }
+  function cover(c, img, x, y, w, h, scale, ox, oy) {
+    if (!img || !img.complete || !img.naturalWidth) { c.fillStyle = '#0b0d12'; c.fillRect(x, y, w, h); return; }
+    const s = Math.max(w / img.naturalWidth, h / img.naturalHeight) * (scale || 1), dw = img.naturalWidth * s, dh = img.naturalHeight * s;
+    c.drawImage(img, x + (w - dw) / 2 + (ox || 0), y + (h - dh) / 2 + (oy || 0), dw, dh);
+  }
+  function wrapRtl(c, words, maxW, sp) {
+    const lines = []; let ln = [], lw = 0;
+    words.forEach((w) => { const ww = c.measureText(w).width; const add = ln.length ? sp + ww : ww; if (ln.length && lw + add > maxW) { lines.push({ it: ln, w: lw }); ln = [{ w, ww }]; lw = ww; } else { ln.push({ w, ww }); lw += add; } });
+    if (ln.length) lines.push({ it: ln, w: lw }); return lines;
+  }
+  function revealTimes(sc, items, ts, dur, span) {
+    const words = sc.words || []; const n = items.length; const out = []; const end = Math.max(ts + 0.5, Math.min(dur - 0.5, ts + span));
+    for (let i = 0; i < n; i++) {
+      const aw = items[i] && items[i].atWord; const w = Number.isInteger(aw) ? words[clamp(aw, 0, Math.max(0, words.length - 1))] : null;
+      out.push(w ? Math.max(ts, w.s - 0.05) : ts + (n === 1 ? 0 : (i / (n - 1)) * (end - ts)) * 0.92);
+    }
+    return out;
+  }
+
+  /* ───── الأنواع ───── */
+  function drawQuote(c, L, sc, t, ts, dur, W, H, th) {
+    const words = String(L.text || '').split(/\s+/).filter(Boolean).slice(0, 12); if (!words.length) return;
+    const vertical = H > W; let fs = Math.round(vertical ? W * 0.13 : W * 0.078);
+    c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'alphabetic'; let lines, sp, lh;
+    for (;;) { c.font = `900 ${fs}px ${FONT}`; sp = fs * 0.32; lines = wrapRtl(c, words, W * (vertical ? 0.84 : 0.74), sp); if (lines.length <= 3 || fs < 26) break; fs -= 4; }
+    lh = fs * 1.42; const total = lines.length * lh, y0 = H * (vertical ? 0.36 : 0.39) - total / 2 + fs;
+    const step = Math.min(0.34, Math.max(0.12, (dur * 0.5) / words.length)); const longest = words.reduce((m, w, i) => (w.length > words[m].length ? i : m), 0);
+    c.save(); c.globalAlpha = E.out((t - ts) / 0.4) * 0.9; c.font = `900 ${Math.round(fs * 2)}px Georgia, serif`; c.fillStyle = rgba(th.accent, 0.55); c.textAlign = 'right'; c.fillText('\u201D', W * 0.5 + (lines[0] ? lines[0].w / 2 : 0) + fs * 0.9, y0 - lh * 0.62); c.restore();
+    let idx = 0; c.textAlign = 'left';
+    lines.forEach((L2, li) => {
+      let x = W / 2 + L2.w / 2; const y = y0 + li * lh;
+      L2.it.forEach((it) => {
+        const k = clamp((t - (ts + 0.1 + idx * step)) / 0.34, 0, 1); const e = E.back(k); const a = clamp(k * 2.2, 0, 1); const wi = idx; idx++;
+        const cx = x - it.ww / 2; x -= it.ww + sp; if (a <= 0) return;
+        c.save(); c.globalAlpha = a; c.translate(cx, y - fs * 0.34); c.scale(0.72 + 0.28 * e, 0.72 + 0.28 * e); c.translate(-cx, -(y - fs * 0.34 + (1 - e) * fs * 0.35));
+        c.textAlign = 'center'; c.lineJoin = 'round'; c.lineWidth = Math.max(6, fs * 0.2); c.strokeStyle = 'rgba(0,0,0,0.9)'; c.shadowColor = 'rgba(0,0,0,0.6)'; c.shadowBlur = fs * 0.3; c.strokeText(it.w, cx, y); c.shadowBlur = 0;
+        c.fillStyle = wi === longest ? th.accent : '#ffffff'; c.fillText(it.w, cx, y); c.restore();
+      });
+    });
+    const k2 = E.expo((t - (ts + 0.1 + words.length * step)) / 0.5); if (k2 > 0) { const uw = Math.min(W * 0.5, Math.max(...lines.map((l) => l.w))) * k2; c.save(); c.strokeStyle = th.accent; c.lineWidth = Math.max(4, fs * 0.085); c.lineCap = 'round'; const uy = y0 + (lines.length - 1) * lh + fs * 0.34; c.beginPath(); c.moveTo(W / 2 + uw / 2, uy); c.lineTo(W / 2 - uw / 2, uy); c.stroke(); c.restore(); }
+  }
+  function parseStat(v) { const s = String(v == null ? '' : v).trim(); const m = s.match(/^(\D*?)([\d][\d.,]*)(.*)$/); if (!m) return { pre: '', n: null, post: '', raw: s, dec: 0 }; const num = parseFloat(m[2].replace(/,/g, '')); const dec = (m[2].split('.')[1] || '').length; return { pre: m[1], n: isFinite(num) ? num : null, post: m[3], raw: s, dec }; }
+  function drawStat(c, L, sc, t, ts, dur, W, H, th) {
+    const vertical = H > W, pw = W * (vertical ? 0.86 : 0.54), ph = H * (vertical ? 0.3 : 0.4), px = (W - pw) / 2, py = H * (vertical ? 0.22 : 0.17);
+    const kIn = E.back((t - ts) / 0.5); c.save(); c.globalAlpha = clamp((t - ts) / 0.25, 0, 1); c.translate(W / 2, py + ph / 2); c.scale(0.9 + 0.1 * kIn, 0.9 + 0.1 * kIn); c.translate(-W / 2, -(py + ph / 2));
+    panel(c, px, py, pw, ph, th, 0.9);
+    const st = parseStat(L.value || L.text); const cnt = E.out((t - ts - 0.15) / 1.3);
+    let txt = st.raw; if (st.n != null) { const v = st.n * cnt; txt = st.pre + (st.dec ? v.toFixed(st.dec) : Math.round(v).toLocaleString('en')) + st.post; }
+    c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = th.accent;
+    const fs = fit(c, st.n != null ? st.pre + (st.n).toLocaleString('en') + st.post : st.raw, 900, Math.round(ph * 0.5), pw * 0.86, 24); c.font = `900 ${fs}px ${FONT}`; c.fillStyle = th.accent; c.fillText(txt, W / 2, py + ph * 0.43);
+    if (L.label) { const f2 = fit(c, L.label, 700, Math.round(ph * 0.16), pw * 0.86, 12); c.fillStyle = th.fg; c.font = `700 ${f2}px ${FONT}`; c.globalAlpha *= E.out((t - ts - 0.5) / 0.4); c.fillText(L.label, W / 2, py + ph * 0.87); }
+    c.restore();
+    const ku = E.expo((t - ts - 0.2) / 0.7); c.save(); c.strokeStyle = th.accent; c.lineWidth = Math.max(3, ph * 0.02); c.lineCap = 'round'; c.beginPath(); c.moveTo(W / 2 + pw * 0.3 * ku, py + ph * 0.74); c.lineTo(W / 2 - pw * 0.3 * ku, py + ph * 0.74); c.stroke(); c.restore();
+  }
+  function drawTimeline(c, L, sc, t, ts, dur, W, H, th) {
+    const evs = (Array.isArray(L.events) ? L.events : []).slice(0, 5); if (evs.length < 2) return;
+    const vertical = H > W, by = H * 0.16, bh = H * (vertical ? 0.4 : 0.48); const fade = clamp((t - ts) / 0.3, 0, 1);
+    c.save(); c.globalAlpha = fade; panel(c, W * 0.05, by, W * 0.9, bh, th, 0.82); c.restore();
+    const ly = by + bh * 0.52, sx = W * 0.8, ex = W * 0.2; const times = revealTimes(sc, evs, ts + 0.2, dur, dur * 0.6);
+    c.save(); c.strokeStyle = rgba(th.fg, 0.22); c.lineWidth = Math.max(4, H * 0.006); c.lineCap = 'round'; c.beginPath(); c.moveTo(sx, ly); c.lineTo(ex, ly); c.stroke(); c.restore();
+    const lastT = times[times.length - 1] + 0.3; const prog = E.inOut((t - (ts + 0.2)) / Math.max(0.5, lastT - (ts + 0.2)));
+    c.save(); c.strokeStyle = th.accent; c.lineWidth = Math.max(5, H * 0.008); c.lineCap = 'round'; c.beginPath(); c.moveTo(sx, ly); c.lineTo(sx + (ex - sx) * prog, ly); c.stroke(); c.restore();
+    c.direction = 'rtl'; c.textAlign = 'center';
+    evs.forEach((ev, i) => {
+      const r = i / (evs.length - 1), x = sx + (ex - sx) * r; const k = clamp((t - times[i]) / 0.42, 0, 1); if (k <= 0) return; const e = E.back(k);
+      const up = i % 2 === 0; const rad = Math.max(9, H * 0.017) * e; const active = t < (times[i + 1] || 1e9) && t >= times[i];
+      c.save(); c.globalAlpha = clamp(k * 2, 0, 1);
+      if (active) { c.strokeStyle = rgba(th.accent, 0.45 * (1 - ((t * 1.3) % 1))); c.lineWidth = 3; c.beginPath(); c.arc(x, ly, rad * (1.4 + ((t * 1.3) % 1) * 1.2), 0, 7); c.stroke(); }
+      c.fillStyle = th.accent; c.beginPath(); c.arc(x, ly, rad, 0, 7); c.fill(); c.fillStyle = th.bg; c.beginPath(); c.arc(x, ly, rad * 0.42, 0, 7); c.fill();
+      const yf = Math.round(bh * 0.24), lf = Math.round(bh * 0.13); const slot = Math.abs(ex - sx) / (evs.length - 1) * 0.96;
+      const ty = up ? ly - rad - bh * 0.08 : ly + rad + bh * 0.22 + (1 - e) * 10; const yy = up ? ty - (1 - e) * 10 : ty;
+      const f1 = fit(c, String(ev.year || ''), 900, yf, slot, 14); c.font = `900 ${f1}px ${FONT}`; c.fillStyle = th.accent; c.textBaseline = 'alphabetic'; c.fillText(String(ev.year || ''), x, yy);
+      const f2 = fit(c, String(ev.label || ''), 700, lf, slot * 1.05, 11); c.font = `700 ${f2}px ${FONT}`; c.fillStyle = th.fg; c.fillText(String(ev.label || ''), x, up ? yy - f1 * 1.15 : yy + f2 * 1.55);
+      c.restore();
+    });
+  }
+  function drawChart(c, L, sc, t, ts, dur, W, H, th) {
+    const bars = (Array.isArray(L.bars) ? L.bars : []).slice(0, 6).map((b) => ({ label: String(b.label || ''), value: Number(b.value) || 0 })); if (bars.length < 2) return;
+    const vertical = H > W, px = W * 0.06, pw = W * 0.88, py = H * 0.15, ph = H * (vertical ? 0.44 : 0.5); const fade = clamp((t - ts) / 0.3, 0, 1);
+    c.save(); c.globalAlpha = fade; panel(c, px, py, pw, ph, th, 0.86); c.restore();
+    c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'alphabetic';
+    if (L.title) { const f = fit(c, L.title, 900, Math.round(ph * 0.12), pw * 0.86, 14); c.font = `900 ${f}px ${FONT}`; c.fillStyle = th.fg; c.globalAlpha = fade; c.fillText(L.title, W / 2, py + ph * 0.13); c.globalAlpha = 1; }
+    const maxV = Math.max(...bars.map((b) => b.value), 1), base = py + ph * 0.82, mh = ph * 0.52, n = bars.length, sw = (pw * 0.86) / n, bw = Math.min(W * 0.11, sw * 0.58), x0 = px + pw * 0.93;
+    const times = revealTimes(sc, bars, ts + 0.15, dur, dur * 0.5);
+    c.save(); c.strokeStyle = rgba(th.fg, 0.28); c.lineWidth = 2; c.beginPath(); c.moveTo(px + pw * 0.05, base); c.lineTo(px + pw * 0.95, base); c.stroke(); c.restore();
+    const hi = bars.reduce((m, b, i) => (b.value > bars[m].value ? i : m), 0);
+    bars.forEach((b, i) => {
+      const k = E.expo((t - times[i]) / 0.8); const bx = x0 - sw * (i + 0.5), h = Math.max(3, (b.value / maxV) * mh * k); if (k <= 0) return;
+      const g = c.createLinearGradient(0, base - h, 0, base); g.addColorStop(0, i === hi ? th.accent : rgba(th.accent, 0.78)); g.addColorStop(1, rgba(th.accent, 0.35));
+      c.save(); c.shadowColor = rgba(th.accent, i === hi ? 0.55 : 0.2); c.shadowBlur = 16; c.fillStyle = g; rr(c, bx - bw / 2, base - h, bw, h, Math.min(10, bw * 0.2)); c.fill(); c.restore();
+      const vf = fit(c, String(Math.round(b.value)), 900, Math.round(ph * 0.11), sw * 0.9, 12); c.font = `900 ${vf}px ${FONT}`; c.fillStyle = th.fg; c.fillText(Math.round(b.value * k).toLocaleString('en'), bx, base - h - ph * 0.025);
+      const lf = fit(c, b.label, 700, Math.round(ph * 0.09), sw * 0.95, 10); c.font = `700 ${lf}px ${FONT}`; c.fillStyle = rgba(th.fg, 0.9); c.fillText(b.label, bx, base + ph * 0.1);
+    });
+  }
+  function drawLocator(c, L, sc, t, ts, dur, W, H, th, img) {
+    const fx = clamp(Number(L.fx), 0.12, 0.88), fy = clamp(Number(L.fy), 0.18, 0.72); const F = [isFinite(fx) ? fx : 0.5, isFinite(fy) ? fy : 0.42];
+    const cx = W * F[0], cy = H * F[1], R = Math.min(W, H) * (H > W ? 0.2 : 0.17); const k = E.out((t - ts) / 0.55), pulse = (t * 1.1) % 1; const a = clamp((t - ts) / 0.3, 0, 1);
+    c.save(); c.fillStyle = `rgba(2,4,10,${0.62 * a})`; c.beginPath(); c.rect(0, 0, W, H); c.arc(cx, cy, R * k, 0, Math.PI * 2, true); c.fill('evenodd'); c.restore();
+    if (img && img.complete && img.naturalWidth) { c.save(); c.beginPath(); c.arc(cx, cy, R * k * 0.97, 0, 7); c.clip(); const zs = 1 + 0.9 * E.inOut((t - ts) / 1.2); c.translate(cx, cy); c.scale(zs, zs); c.translate(-cx, -cy); cover(c, img, 0, 0, W, H, 1.1); c.restore(); }
+    c.save(); c.strokeStyle = th.accent; c.lineWidth = Math.max(3, R * 0.035); c.shadowColor = rgba(th.accent, 0.7); c.shadowBlur = 14; c.beginPath(); c.arc(cx, cy, R * k, 0, 7); c.stroke(); c.shadowBlur = 0;
+    c.strokeStyle = rgba(th.accent, 0.5 * (1 - pulse)); c.beginPath(); c.arc(cx, cy, R * k * (1 + pulse * 0.45), 0, 7); c.stroke();
+    c.strokeStyle = rgba(th.accent, 0.7); c.lineWidth = 2; const tk = R * 0.16; [[-1, 0], [1, 0], [0, -1], [0, 1]].forEach(([dx, dy]) => { c.beginPath(); c.moveTo(cx + dx * R * k * 1.05, cy + dy * R * k * 1.05); c.lineTo(cx + dx * (R * k * 1.05 + tk), cy + dy * (R * k * 1.05 + tk)); c.stroke(); }); c.restore();
+    const lt = clamp((t - ts - 0.45) / 0.45, 0, 1); if (lt > 0 && (L.label || L.sub)) {
+      const e = E.out(lt), vertical = H > W; const tw = W * (vertical ? 0.62 : 0.3), th2 = H * (vertical ? 0.12 : 0.17); const right = cx < W / 2; const tx = right ? W * 0.97 - tw : W * 0.03, ty = clamp(cy - R * 1.9 - th2 * 0.2, H * 0.09, H * 0.5);
+      c.save(); c.strokeStyle = th.accent; c.lineWidth = 3; c.beginPath(); const ax = cx + (tx + tw / 2 > cx ? 1 : -1) * R * 0.72, ay = cy - R * 0.72; c.moveTo(ax, ay); c.lineTo(ax + (tx + tw / 2 - ax) * e * 0.5, ay + (ty + th2 - ay) * e); c.stroke(); c.restore();
+      c.save(); c.globalAlpha = e; panel(c, tx, ty, tw, th2, th, 0.92); c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      const f1 = fit(c, L.label || '', 900, Math.round(th2 * (L.sub ? 0.42 : 0.5)), tw * 0.88, 12); c.font = `900 ${f1}px ${FONT}`; c.fillStyle = th.accent; c.fillText(L.label || '', tx + tw / 2, ty + th2 * (L.sub ? 0.36 : 0.5));
+      if (L.sub) { const f2 = fit(c, L.sub, 700, Math.round(th2 * 0.28), tw * 0.9, 10); c.font = `700 ${f2}px ${FONT}`; c.fillStyle = th.fg; c.fillText(L.sub, tx + tw / 2, ty + th2 * 0.72); }
+      c.restore();
+    }
+  }
+  function drawSplit(c, L, sc, t, ts, dur, W, H, th, img, nextImg) {
+    const k = E.inOut((t - ts) / 0.6); const mid = W / 2, hw = (W / 2) * k, top = H * 0.1, hh = H * 0.62;
+    c.save(); c.beginPath(); c.rect(mid - hw, top, hw * 2, hh); c.clip();
+    c.fillStyle = '#05070b'; c.fillRect(0, top, W, hh);
+    c.save(); c.beginPath(); c.rect(mid, top, W / 2, hh); c.clip(); cover(c, img, mid, top, W / 2, hh, 1.08 + 0.04 * (t / dur)); c.restore();
+    c.save(); c.beginPath(); c.rect(0, top, W / 2, hh); c.clip(); cover(c, nextImg || img, 0, top, W / 2, hh, 1.08 + 0.04 * (t / dur)); if (!nextImg || nextImg === img) { c.fillStyle = 'rgba(40,30,10,0.45)'; c.fillRect(0, top, W / 2, hh); } c.restore();
+    c.restore();
+    c.save(); c.fillStyle = th.accent; c.fillRect(mid - 3, top, 6, hh * k); c.restore();
+    const lt = E.out((t - ts - 0.4) / 0.4); if (lt > 0) { c.save(); c.globalAlpha = lt; c.direction = 'rtl'; c.textAlign = 'center'; c.textBaseline = 'middle';
+      [[L.left || 'قبل', mid + W * 0.22, th.accent, th.bg], [L.right || 'بعد', mid - W * 0.22, th.bg, th.accent]].forEach(([txt, x, bg, fg]) => { const bw = W * 0.2, bh = H * 0.07, y = top + hh - bh * 1.6; c.fillStyle = bg; rr(c, x - bw / 2, y, bw, bh, bh * 0.3); c.fill(); c.strokeStyle = th.accent; c.lineWidth = 2; c.stroke(); const f = fit(c, txt, 900, Math.round(bh * 0.55), bw * 0.86, 10); c.font = `900 ${f}px ${FONT}`; c.fillStyle = fg; c.fillText(txt, x, y + bh / 2); });
+      c.restore(); }
+  }
+
+  /* ───── الواجهة العامة ───── */
+  function normalize(raw, sc) {
+    if (!raw || typeof raw !== 'object') return null; const kind = KINDS.includes(raw.kind) ? raw.kind : null; if (!kind) return null; const n = (sc.words || []).length;
+    const cl = (s, m) => String(s == null ? '' : s).trim().slice(0, m); const aw = (v) => { const x = parseInt(v, 10); return Number.isFinite(x) ? clamp(x, 0, Math.max(0, n - 1)) : undefined; };
+    const o = { kind, atWord: aw(raw.atWord) };
+    if (kind === 'quote') { o.text = cl(raw.text, 80); if (!o.text) return null; }
+    else if (kind === 'stat') { o.value = cl(raw.value || raw.text, 24); o.label = cl(raw.label, 40); if (!o.value) return null; }
+    else if (kind === 'timeline') { o.events = (Array.isArray(raw.events) ? raw.events : []).map((e) => ({ year: cl(e && e.year, 14), label: cl(e && e.label, 26), atWord: aw(e && e.atWord) })).filter((e) => e.year).slice(0, 5); if (o.events.length < 2) return null; }
+    else if (kind === 'chart') { o.title = cl(raw.title, 46); o.bars = (Array.isArray(raw.bars) ? raw.bars : []).map((b) => ({ label: cl(b && b.label, 16), value: Number(b && b.value) || 0, atWord: aw(b && b.atWord) })).slice(0, 6); if (o.bars.length < 2 || o.bars.every((b) => !b.value)) return null; }
+    else if (kind === 'locator') { o.label = cl(raw.label, 30); o.sub = cl(raw.sub, 34); o.fx = Number(raw.fx); o.fy = Number(raw.fy); if (!o.label) return null; }
+    else if (kind === 'split') { o.left = cl(raw.left, 16); o.right = cl(raw.right, 16); }
+    return o;
+  }
+  /* يرسم مشهد المكتبة فوق الصورة المرسومة. getImg(url) يعيد عنصر Image. */
+  function draw(c, sc, idx, t, dur, W, H, themeName, getImg, nextSc) {
+    const L = sc.lib; if (!L) return false; const th = themeFor(themeName); const words = sc.words || []; const w0 = Number.isInteger(L.atWord) ? words[L.atWord] : null;
+    const ts = clamp(w0 ? w0.s - 0.1 : 0.3, 0.1, Math.max(0.1, dur - 1.5)); if (t < ts - 0.05 && L.kind !== 'split') return false;
+    const img = sc.mediaUrl ? getImg(sc.mediaUrl) : null; const nextImg = nextSc && nextSc.mediaUrl ? getImg(nextSc.mediaUrl) : null;
+    const exit = clamp((dur - t) / 0.28, 0, 1); c.save(); c.globalAlpha = exit;
+    if (L.kind !== 'locator' && L.kind !== 'split') { c.fillStyle = `rgba(2,4,10,${0.5 * clamp((t - ts + 0.1) / 0.4, 0, 1)})`; c.fillRect(0, 0, W, H); }
+    switch (L.kind) {
+      case 'quote': drawQuote(c, L, sc, t, ts, dur, W, H, th); break; case 'stat': drawStat(c, L, sc, t, ts, dur, W, H, th); break;
+      case 'timeline': drawTimeline(c, L, sc, t, ts, dur, W, H, th); break; case 'chart': drawChart(c, L, sc, t, ts, dur, W, H, th); break;
+      case 'locator': drawLocator(c, L, sc, t, ts, dur, W, H, th, img); break; case 'split': drawSplit(c, L, sc, t, ts, dur, W, H, th, img, nextImg); break;
+    }
+    c.restore(); return true;
+  }
+  window.MkLib = { KINDS, THEMES, themeFor, normalize, draw };
+})();
+
+</script>
+<script>
+/* ============================================================================
  * studio-paper.js — «المسار الحر» (Phase 9)
  *  • كاتب واحد يكتب النص كاملاً دفعة واحدة (بحرية إبداعية، بلا شبكة قواعد ولا تحقق صارم)
  *  • صوت كامل في طلب واحد ← مزامنة على مستوى الكلمة (studio-align.js)
@@ -11744,18 +12228,19 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
   function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
   function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
-  const CFG = { wordsPerMin: 118, scenesMinSec: 3.2, scenesMaxSec: 8.5, imgConcurrency: 5, batch: 40, scrapShare: 0.38, lead: 0.06 };
+  const CFG = { libShare: 30, wordsPerMin: 118, scenesMinSec: 3.2, scenesMaxSec: 8.5, imgConcurrency: 5, batch: 40, scrapShare: 0.38, lead: 0.06 };
 
   /* ───────────────────────────── 1) الكاتب: دفعة واحدة ───────────────────────────── */
   async function writeScript(topic, genre, mins, setP) {
     const eng = E(); const g = (eng.GENRES && eng.GENRES[genre]) || {};
     const words = Math.round(mins * CFG.wordsPerMin);
     const voices = (eng.VOICES || ['Charon', 'Fenrir', 'Orus', 'Puck', 'Kore']).join(' | ');
+    let booksBlock = ''; try { if (window.MkBooks && window.MkBooks.enabled()) { setP(7, 'الباحث يقرأ من الكتب العربية الإسلامية…'); const bc = await window.MkBooks.context(topic, { deep: true, timeout: 8000 }); if (bc && bc.text) booksBlock = '\n' + bc.text + '\nاستند إلى هذه الكتب في السرد وسمِّ الكتاب والمؤلف في مواضعه (مثل: «قال ابن كثير في البداية والنهاية…») دون إثقال النص بالأسماء.\n'; } } catch {}
     const prompt = `أنت كاتب سيناريو عربي مبدع وصاحب موهبة نادرة في الحكي. صوتك هو صوت المشاهد العربي المسلم الغيور على أمته، المتعطّش للحق، الذي يحب النص الحيّ الصادق القوي، لا الجاف ولا المتكلّف.
 
 المهمة: اكتب نص التعليق الصوتي الكامل لفيديو عن: «${topic}»
 القسم: ${g.label || genre || 'وثائقي'}  |  الطول المطلوب: نحو ${words} كلمة (≈ ${mins} دقيقة) — التزم بالطول تقريباً.
-
+${booksBlock}
 الحرية كاملة: اختر زاويتك وإيقاعك وصورك البلاغية كما تشاء. ابدأ بجملة تشدّ المشاهد من أول ثانية، ابنِ التشويق والعاطفة تدريجياً، اجلب المشاهد الحيّة والتفاصيل التي تُرى وتُسمع وتُحَسّ، وبلغ الذروة ثم اختم بخاتمة تبقى في القلب. لا قوالب شكلية ولا عناوين فرعية ولا ترقيم.
 
 اكتب النص كتلة واحدة متصلة (ليس جملة بجملة وليس مشاهد منفصلة)، في فقرات تفصل بينها سطور فارغة. علامات الترقيم مهمة جداً لأنها تحدد وقفات الصوت (النقطة والفاصلة والاستفهام). اكتب الأرقام والتواريخ بالحروف كما تُنطق بالعربية (مثل: عام ألف وتسعمئة وثمانية وأربعين) لأن النص سيُقرأ بصوت آلي. لا تكتب إرشادات إخراج ولا أقواساً ولا رموزاً — الكلام المنطوق فقط.
@@ -11817,6 +12302,7 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
     for (let a = 0; a < scenes.length; a += CFG.batch) {
       const part = ordered.slice(a, a + CFG.batch);
       setP(60 + Math.round((a / scenes.length) * 6), `3/5 المخرج يصمّم المشاهد ${a + 1}–${Math.min(scenes.length, a + CFG.batch)} من ${scenes.length}…`);
+      const LIBMODE = sceneMode() === 'lib', LIBSTYLE = (window.__mkLibStyle || 'Visual Investigation'), LIBSHARE = CFG.libShare;
       const prompt = `أنت مخرج سينمائي ومدير تصوير يصمّم الصور لفيديو «${meta.title || topic}». الجمهور عربي مسلم. لكل مقطع من التعليق الصوتي أدناه صمّم لقطة واحدة.
 ${styleBible ? `الهوية البصرية المعتمدة (التزم بها في كل لقطة): ${styleBible}` : 'ابدأ بتحديد "styleBible": هوية بصرية موحّدة بالإنجليزية في سطر واحد (نوع الصورة، الألوان، الإضاءة، العدسة، الحبيبات) تناسب الموضوع وتبقى ثابتة طوال الفيديو. وحدّد أيضاً \"characters\": كل شخصية تاريخية أو رئيسية تُذكر أو تُقصد في التعليق: [{\"aliases\":[\"الاسم بالعربية\",\"لقب آخر\"],\"look\":\"وصف شكلي إنجليزي ثابت بالتفصيل: العمر، ملامح الوجه، الشعر، الشارب أو اللحية، الملابس والرتب\"}].'}
 ${chars.length ? `الشخصيات المعتمدة (الصق وصف الشكل حرفياً داخل imagePrompt عند ظهور الشخصية): ${chars.map((c) => c.aliases[0] + ' = ' + c.look).join(' | ')}` : ''}
@@ -11824,19 +12310,24 @@ ${chars.length ? `الشخصيات المعتمدة (الصق وصف الشكل 
 لكل مقطع أعد:
 - "imagePrompt": وصف إنجليزي دقيق (35–60 كلمة) لصورة سينمائية تعبّر عن معنى المقطع: الموضوع، المكان، الزمن، الإضاءة، التكوين، الحالة العاطفية. بلا أي نص أو كتابة داخل الصورة. نوّع الزوايا واللقطات (واسعة/متوسطة/قريبة). قواعد الموضوع: (1) إذا ذكر المقطع شخصاً (ولو بالضمير) فهو بطل اللقطة: اكتب اسمه ووصفه الشكلي الكامل داخل imagePrompt، ولا تكتب «a man» أو «a leader» مجردة أبداً، وحدّد ما يفعله (يخطب، يوقّع، يمشي بين الجنود). (2) المكان حقيقي ومحدّد بمعالمه (Reichstag, Brandenburg Gate, Munich beer hall...) مع الحقبة. (3) اللقطة تصوّر معنى المقطع المحدد لا مشهداً عاماً. لا تصوّر الأنبياء والصحابة وجوههم؛ استعمل مناظر وظلالاً ورموزاً بدلاً منها.
 - "cam": حركة الكاميرا: push_in | pull_out | pan_left | pan_right | drift_up
-- "scrap": إما null أو قصاصة ورقية صغيرة تظهر فوق الصورة. ضعها فقط حين يذكر المقطع تاريخاً أو رقماً أو اسماً مهماً أو فكرة تستحق التثبيت أو صورة مرافقة؛ نحو ثلث المقاطع، ولا قصاصتين متتاليتين. الشكل: {"type":"date|number|name|idea|image","text":"النص الرئيسي (كلمتان–أربع)","sub":"نص صغير اختياري","atWord":رقم_الكلمة_التي_تُذكر_عندها_داخل_المقطع_من_صفر,"imagePrompt":"للنوع image فقط: وصف إنجليزي للصورة المصغّرة"}. التواريخ والأرقام تُكتب بأرقام لاتينية (1948) والأسماء بالعربية.
+- "stock": 2–5 كلمات إنجليزية للبحث عن صورة أرشيفية حقيقية مناسبة لهذا المقطع في أرشيف ويكيميديا (مكان/شخص/حدث/عصر محدد، مثل "Berlin 1933" أو "Baghdad old city")، أو "" إن كان المشهد مجرداً
+${LIBMODE ? `- "lib": مشهد متحرك من مكتبة Lemo-Opuscar (الأسلوب المختار: «${LIBSTYLE}») يظهر فوق الصورة ليكسر رتابة الصور الثابتة. اجعله في نحو ${LIBSHARE}% من المقاطع فقط (وليس كلها)، ولا مشهدين متتاليين، واختر النوع الأنسب لمعنى المقطع، وإلا فـ null. الأنواع: {"kind":"quote","text":"عبارة قوية 3–8 كلمات من روح المقطع","atWord":n} | {"kind":"stat","value":"رقم مع وحدته مثل «6 ملايين» أو «1933»","label":"وصف قصير","atWord":n} | {"kind":"timeline","events":[{"year":"1914","label":"كلمتان","atWord":n}, ...من 2 إلى 5 أحداث مرتبة زمنياً]} | {"kind":"chart","title":"عنوان قصير","bars":[{"label":"..","value":رقم,"atWord":n}, ...من 2 إلى 5]} | {"kind":"locator","label":"اسم المكان أو الشخص","sub":"تفصيل قصير","fx":0.5,"fy":0.45} (دائرة تكبير على موضع في الصورة) | {"kind":"split","left":"قبل","right":"بعد"}. استعمل stat/chart/timeline فقط حين يذكر المقطع نفسه أرقاماً أو تواريخ فعلية، ولا تخترع أرقاماً. atWord = رقم الكلمة داخل المقطع من صفر.` : `- "scrap": إما null أو قصاصة ورقية صغيرة تظهر فوق الصورة. ضعها فقط حين يذكر المقطع تاريخاً أو رقماً أو اسماً مهماً أو فكرة تستحق التثبيت أو صورة مرافقة؛ نحو ثلث المقاطع، ولا قصاصتين متتاليتين. الشكل: {"type":"date|number|name|idea|image","text":"النص الرئيسي (كلمتان–أربع)","sub":"نص صغير اختياري","atWord":رقم_الكلمة_التي_تُذكر_عندها_داخل_المقطع_من_صفر,"imagePrompt":"للنوع image فقط: وصف إنجليزي للصورة المصغّرة"}. التواريخ والأرقام تُكتب بأرقام لاتينية (1948) والأسماء بالعربية.`}
 
 ${part.join('\n')}
 
-أعد JSON فقط: {"styleBible":"...","scenes":[{"i":0,"imagePrompt":"...","cam":"push_in","scrap":null}, ...]}`;
+أعد JSON فقط: {"styleBible":"...","scenes":[{"i":0,"imagePrompt":"...","cam":"push_in","stock":"Berlin 1933",${LIBMODE ? '"lib":null' : '"scrap":null'}}, ...]}`;
       let out = null;
       for (let t = 0; t < 2 && !out; t++) { try { const r = await eng.callAi(prompt, { role: 'main' }); if (r && r.parsed && Array.isArray(r.parsed.scenes)) out = r.parsed; } catch (e) { await sleep(800); } }
       if (out) {
         if (!styleBible && out.styleBible) styleBible = clip(out.styleBible, 300);
         if (Array.isArray(out.characters) && out.characters.length) chars = knownChars(out.characters.concat(chars.filter((c) => !c.builtin).map((c) => ({ aliases: c.aliases, look: c.look }))));
-        out.scenes.forEach((d) => { const sc = scenes[Number(d.i)]; if (!sc) return; sc.imagePrompt = clip(d.imagePrompt, 700); sc.cam = CAMS.includes(d.cam) ? d.cam : null; sc.scrap = normScrap(d.scrap, sc); });
+        out.scenes.forEach((d) => { const sc = scenes[Number(d.i)]; if (!sc) return; sc.imagePrompt = clip(d.imagePrompt, 700); sc.cam = CAMS.includes(d.cam) ? d.cam : null; sc.stock = clip(String(d.stock || '').replace(/[^A-Za-z0-9 ,'\-]+/g, ' ').trim(), 70); sc.scrap = LIBMODE ? null : normScrap(d.scrap, sc); sc.lib = LIBMODE ? (window.MkLib ? window.MkLib.normalize(d.lib, sc) : null) : null; });
       }
     }
+    // مشاهد تذكر الأنبياء والصحابة: لا وجه ولا جسد في الصورة (قاعدة الميثاق)
+    const RX_SACRED = /(النبي|رسول الله|ﷺ|صلى الله عليه|عليه السلام|عليهم السلام|الصحاب|رضي الله|الأنبياء|الخلفاء الراشدين|أبو بكر|عمر بن الخطاب|عثمان بن عفان|علي بن أبي طالب|خالد بن الوليد|بلال|سلمان)/;
+    const NOFACE = ' Do not depict the face or body of any prophet, messenger or companion: show landscapes, desert light, architecture, manuscripts, symbolic light, distant crowds, or silhouettes seen from behind.';
+    scenes.forEach((sc) => { if (RX_SACRED.test(String(sc.narration || '')) && sc.imagePrompt && !/Do not depict the face/.test(sc.imagePrompt)) sc.imagePrompt = clip(sc.imagePrompt, 640) + NOFACE; });
     // أي مشهد لم يصمّمه المخرج: وصف احتياطي من النص نفسه + قصاصة من الأرقام/التواريخ الظاهرة
     scenes.forEach((sc, i) => {
       if (!sc.imagePrompt) sc.imagePrompt = `cinematic scene illustrating: ${sc.narration}`;
@@ -11849,9 +12340,38 @@ ${part.join('\n')}
     scenes.forEach((sc) => {
       if (sc.scrap && sc.scrap.type === 'name' && sc.chars && sc.chars.length) { const c = chars.find((x) => x.aliases[0] === sc.chars[0]); if (c) { sc.scrap.type = 'image'; sc.scrap.imagePrompt = 'head-and-shoulders formal portrait photograph of ' + c.look + ', neutral studio backdrop, sharp focus'; } }
     });
+    if (LIBMODE_FINAL()) fixLib(scenes);
     // لا قصاصتين متتاليتين
     for (let i = 1; i < scenes.length; i++) if (scenes[i].scrap && scenes[i - 1].scrap) scenes[i].scrap = null;
     return styleBible || 'cinematic photorealistic, natural film look, rich contrast, shallow depth of field, subtle grain';
+  }
+  function libMeta() {
+    let slug = 'auto-free'; try { slug = ($('opuscarStyleSelect') && $('opuscarStyleSelect').value) || 'auto-free'; } catch {}
+    let m = null; try { m = findOpuscarStyleMeta(slug); } catch {}
+    const theme = m && m.theme && window.MkLib && window.MkLib.THEMES[m.theme] ? m.theme : 'datamap';
+    return { slug: (m && m.slug) || 'auto-free', enName: (m && m.slug !== 'auto-free' && m.enName) || 'Documentary Investigation', theme };
+  }
+  function sceneMode() { try { return localStorage.getItem('mkSceneMode') === 'paper' ? 'paper' : 'lib'; } catch { return 'lib'; } }
+  function LIBMODE_FINAL() { return sceneMode() === 'lib' && !!window.MkLib; }
+  /* مشاهد المكتبة: لا متتالية، حدّ أعلى، وتعويض ذكي إن لم يقترح المخرج ما يكفي (أرقام/تواريخ → عدّاد، وإلا اقتباس حركي) */
+  function fixLib(scenes) {
+    const N = scenes.length; const maxN = Math.ceil(N * 0.4), minN = Math.floor(N * (CFG.libShare - 6) / 100);
+    for (let i = 1; i < N; i++) if (scenes[i].lib && scenes[i - 1].lib) scenes[i].lib = null;
+    let n = scenes.filter((x) => x.lib).length;
+    for (let i = 0; i < N && n > maxN; i++) if (scenes[i].lib && i % 2) { scenes[i].lib = null; n--; }
+    if (n >= minN) return;
+    const num = /(?:\d[\d.,]{2,}|[٠-٩]{2,})\s*(?:مليون|ألف|مليار|ملايين|آلاف)?/;
+    const cand = scenes.map((sc, i) => ({ sc, i })).filter((x) => !x.sc.lib && !(scenes[x.i - 1] && scenes[x.i - 1].lib) && !(scenes[x.i + 1] && scenes[x.i + 1].lib));
+    const pick = []; cand.forEach((x) => { const m = String(x.sc.narration).match(num); if (m) pick.push({ x, kind: 'stat', m }); });
+    cand.forEach((x) => { if (!pick.find((p) => p.x.i === x.i) && x.i % 4 === 2) pick.push({ x, kind: 'quote' }); });
+    pick.sort((a, b) => (a.kind === b.kind ? a.x.i - b.x.i : (a.kind === 'stat' ? -1 : 1)));
+    for (const p of pick) {
+      if (n >= minN) break; const i = p.x.i; if (scenes[i].lib || (scenes[i - 1] && scenes[i - 1].lib) || (scenes[i + 1] && scenes[i + 1].lib)) continue;
+      const sc = p.x.sc; const ws = sc.words || [];
+      if (p.kind === 'stat') { const k = ws.findIndex((w) => p.m[0].trim().split(/\s+/)[0] && w.w.includes(p.m[0].trim().split(/\s+/)[0])); sc.lib = { kind: 'stat', value: p.m[0].trim().slice(0, 24), label: '', atWord: Math.max(0, k) }; }
+      else { const t = ws.slice(0, 6).map((w) => w.w).join(' '); sc.lib = { kind: 'quote', text: t, atWord: 0 }; }
+      n++;
+    }
   }
   function normScrap(s, sc) {
     if (!s || typeof s !== 'object' || !s.text) return null;
@@ -11862,36 +12382,138 @@ ${part.join('\n')}
   }
 
   /* ───────────────────────────── 3) الصور بالتوازي ───────────────────────────── */
-  async function genImages(scenes, styleBible, setP) {
-    const eng = E(); const jobs = [];
-    scenes.forEach((sc, i) => { jobs.push({ sc, key: 'mediaUrl', prompt: `${styleBible}. ${sc.imagePrompt}`, i }); if (sc.scrap && sc.scrap.type === 'image' && sc.scrap.imagePrompt) jobs.push({ sc, key: 'scrapImg', prompt: `${styleBible}. ${sc.scrap.imagePrompt}, square composition, centered subject`, i }); });
-    let done = 0, ok = 0, next = 0; const fails = [];
+  /* ───────────────────────────── 3) الصور: ذكاء اصطناعي ثم أرشيف ويكيميديا، مع «أكمل» ───────────────────────────── */
+  const IMG_MODE = () => { try { return localStorage.getItem('mkImgMode') === 'stock' ? 'stock' : 'ai'; } catch { return 'ai'; } };
+  const STOPW = new Set('with from that this into over under cinematic photorealistic realistic photograph photo image scene shot lighting light dramatic natural film look rich contrast shallow depth field subtle grain wide close medium angle camera style highly detailed background foreground their there while these those which where when some very'.split(' '));
+  function stockQueryFor(sc) {
+    let q = String(sc.stock || '').trim();
+    if (!q) q = String(sc.imagePrompt || '').replace(/[^A-Za-z0-9 ]+/g, ' ').split(/\s+/).filter((w) => w.length > 3 && !STOPW.has(w.toLowerCase())).slice(0, 4).join(' ');
+    return q;
+  }
+  const BAD_STOCK = /logo|flag of|coat of arms|\.svg|stamp|postcard|cover|diagram|chart|icon|signature|banknote|coin\b|screenshot|poster/i;
+  const stockCache = new Map();
+  async function fetchWithTimeout(url, ms) {
+    const ac = new AbortController(); const to = setTimeout(() => ac.abort(), ms);
+    try { const r = await fetch(url, { signal: ac.signal }); if (!r.ok) throw new Error('HTTP ' + r.status); return r; } finally { clearTimeout(to); }
+  }
+  /* بحث في أرشيف ويكيميديا كومنز (مجاني، بلا مفتاح، بلا حصة يومية، يسمح بـ CORS) — يعيد dataURL أو null */
+  async function stockImage(query, used) {
+    query = String(query || '').trim(); if (!query) return null; used = used || new Set();
+    const tries = [query]; const short = query.split(/\s+/).slice(0, 3).join(' '); if (short && short !== query) tries.push(short);
+    for (const q of tries) {
+      try {
+        let pages = stockCache.get(q);
+        if (!pages) {
+          const u = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=15&prop=imageinfo&iiprop=url|size|mime&iiurlwidth=1280&format=json&origin=*&gsrsearch=' + encodeURIComponent(q + ' filetype:bitmap');
+          const d = await (await fetchWithTimeout(u, 15000)).json();
+          pages = Object.values((d.query && d.query.pages) || {}).sort((a, b) => (a.index || 0) - (b.index || 0));
+          stockCache.set(q, pages);
+        }
+        for (const pg of pages) {
+          const ii = pg.imageinfo && pg.imageinfo[0]; if (!ii || !ii.thumburl) continue;
+          if (!/^image\/(jpeg|png)$/.test(ii.mime || '') || BAD_STOCK.test(pg.title || '') || used.has(pg.title)) continue;
+          const w = ii.width || 0, h = ii.height || 0; if (w < 800 || h < 450 || w / h < 0.9 || w / h > 2.6) continue;
+          used.add(pg.title);
+          try { const blob = await (await fetchWithTimeout(ii.thumburl, 30000)).blob(); return await window.blobToDataUrl(blob); } catch { /* التالية */ }
+        }
+      } catch { /* جرّب الصياغة الأقصر */ }
+    }
+    return null;
+  }
+  const pendingCount = (scenes) => (scenes || []).filter((sc) => !sc.mediaUrl || (sc.imgSrc && sc.imgSrc !== 'ai')).length;
+
+  async function genImages(scenes, styleBible, setP, opts) {
+    opts = opts || {}; const eng = E(); const mode = opts.mode || IMG_MODE(); const used = new Set(); const jobs = [];
+    scenes.forEach((sc, i) => {
+      if (!sc.mediaUrl || (sc.imgSrc && sc.imgSrc !== 'ai')) jobs.push({ sc, key: 'mediaUrl', prompt: `${styleBible}. ${sc.imagePrompt}`, i });
+      if (sc.scrap && sc.scrap.type === 'image' && sc.scrap.imagePrompt && !sc.scrap.imgUrl) jobs.push({ sc, key: 'scrapImg', prompt: `${styleBible}. ${sc.scrap.imagePrompt}, square composition, centered subject`, i });
+    });
+    let done = 0, ok = 0, stockN = 0, next = 0; const fails = [];
+    const put = (j, url, src) => { if (j.key === 'mediaUrl') { j.sc.mediaUrl = url; j.sc.mediaType = 'image'; j.sc.imgSrc = src; delete j.sc.imgFailed; delete j.sc._scrapCache; } else { j.sc.scrap.imgUrl = url; delete j.sc._scrapCache; } };
+    const label = () => (mode === 'stock' ? 'أرشيف ويكيميديا' : (eng.imageState && eng.imageState.last ? eng.imageState.last.provider : ''));
     const worker = async () => {
       for (;;) {
         const j = jobs[next++]; if (!j) return;
-        let url = null;
-        try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {}
-        if (!url) { await sleep(1500); try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {} }
-        done++; if (url) { ok++; if (j.key === 'mediaUrl') { j.sc.mediaUrl = url; j.sc.mediaType = 'image'; } else j.sc.scrap.imgUrl = url; } else fails.push(j);
-        setP(66 + Math.round((done / jobs.length) * 22), `4/5 توليد الصور ${done}/${jobs.length} (نجح ${ok})${eng.imageState && eng.imageState.last ? ' · ' + eng.imageState.last.provider : ''}`);
+        let url = null, src = 'ai';
+        if (mode === 'stock' && j.key === 'mediaUrl') { url = await stockImage(stockQueryFor(j.sc), used); src = 'stock'; if (!url) { src = 'ai'; try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {} } } else {
+          try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {}
+          if (!url) { await sleep(1500); try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {} }
+        }
+        done++;
+        if (url) { ok++; if (src === 'stock') stockN++; put(j, url, src); } else fails.push(j);
+        setP(66 + Math.round((done / jobs.length) * 22), `4/5 ${opts.resume ? 'إكمال ' : ''}توليد الصور ${done}/${jobs.length} (نجح ${ok}${stockN ? ' · أرشيف ' + stockN : ''})${label() ? ' · ' + label() : ''}`);
         if (done % 6 === 0) { try { await idbPutProject(currentProject); } catch {} }
       }
     };
     await Promise.all(Array.from({ length: Math.min(CFG.imgConcurrency, jobs.length) }, worker));
-    // محاولة أخيرة متسلسلة للفاشل
+    // محاولة أخيرة متسلسلة للفاشل بالذكاء الاصطناعي
     for (const j of fails.slice(0)) {
       let url = null; try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {}
-      if (url) { if (j.key === 'mediaUrl') { j.sc.mediaUrl = url; j.sc.mediaType = 'image'; } else j.sc.scrap.imgUrl = url; fails.splice(fails.indexOf(j), 1); ok++; }
+      if (url) { put(j, url, 'ai'); fails.splice(fails.indexOf(j), 1); ok++; }
     }
-    // المشهد الذي فشلت صورته يستعير أقرب صورة ناجحة (بلا أي صور مخزّنة غير ذات صلة)
+    // ما بقي بلا صورة: صورة أرشيفية حقيقية من ويكيميديا (بلا حد يومي) حتى لا يبقى المشهد فارغاً
+    if (opts.noStock !== true) {
+      const left = fails.filter((j) => j.key === 'mediaUrl' && (!j.sc.mediaUrl || j.sc.imgSrc === 'borrowed'));
+      for (let a = 0; a < left.length; a += 4) await Promise.all(left.slice(a, a + 4).map(async (j) => {
+        const url = await stockImage(stockQueryFor(j.sc), used);
+        if (url) { put(j, url, 'stock'); stockN++; ok++; fails.splice(fails.indexOf(j), 1); }
+        setP(88, `4/5 صور أرشيفية للمشاهد الناقصة… (${stockN})`);
+      }));
+    }
+    // آخر ملاذ: المشهد بلا أي صورة يستعير أقرب صورة (ويبقى علامة ليُستبدل عند «أكمل»)
     let failedScenes = 0;
     scenes.forEach((sc, i) => {
       if (sc.mediaUrl) return; failedScenes++; sc.imgFailed = true;
-      for (let d = 1; d < scenes.length; d++) { const c = scenes[i - d] && scenes[i - d].mediaUrl ? scenes[i - d] : (scenes[i + d] && scenes[i + d].mediaUrl ? scenes[i + d] : null); if (c) { sc.mediaUrl = c.mediaUrl; sc.mediaType = 'image'; sc.cam = sc.cam === c.cam ? CAMS[(CAMS.indexOf(c.cam) + 2) % CAMS.length] : sc.cam; break; } }
+      for (let d = 1; d < scenes.length; d++) { const c = scenes[i - d] && scenes[i - d].mediaUrl ? scenes[i - d] : (scenes[i + d] && scenes[i + d].mediaUrl ? scenes[i + d] : null); if (c) { sc.mediaUrl = c.mediaUrl; sc.mediaType = 'image'; sc.imgSrc = 'borrowed'; sc.cam = sc.cam === c.cam ? CAMS[(CAMS.indexOf(c.cam) + 2) % CAMS.length] : sc.cam; break; } }
     });
     scenes.forEach((sc) => { if (sc.scrap && sc.scrap.type === 'image' && !sc.scrap.imgUrl) sc.scrap.imgUrl = ''; });
-    return { total: jobs.length, ok, failedScenes, reason: window.__mkLastImgFail || '' };
+    return { total: jobs.length, ok, stock: stockN, failedScenes, pending: scenes.filter((sc) => sc.imgSrc && sc.imgSrc !== 'ai').length, reason: window.__mkLastImgFail || '' };
   }
+
+  /* شريط «أكمل توليد الصور»: يظهر حين تبقى مشاهد بلا صورة ذكاء اصطناعي (أرشيفية/مستعارة) */
+  let resuming = false, autoTimer = null, autoRounds = 0;
+  function imgBar() {
+    let b = $('mkImgBar'); if (b) return b;
+    const anchor = $('directorAuditBanner'); if (!anchor || !anchor.parentNode) return null;
+    b = document.createElement('div'); b.id = 'mkImgBar'; b.className = 'hidden';
+    b.style.cssText = 'margin-top:8px;padding:8px 10px;border-radius:12px;border:1px solid rgba(251,191,36,.35);background:rgba(120,53,15,.25);color:#fde68a;font-size:11px;line-height:1.9;display:flex;flex-wrap:wrap;gap:8px;align-items:center';
+    b.innerHTML = '<span id="mkImgBarTxt" style="flex:1 1 180px"></span><button id="mkImgResume" type="button" style="background:#f59e0b;color:#1c1917;font-weight:800;border-radius:8px;padding:5px 12px;font-size:11px">▶ أكمل توليد الصور</button><label style="display:flex;gap:4px;align-items:center">المصدر: <select id="mkImgMode" style="background:#1c1917;color:#fde68a;border:1px solid #78350f;border-radius:6px;font-size:11px;padding:2px 4px"><option value="ai">ذكاء اصطناعي ثم أرشيف</option><option value="stock">أرشيف ويكيميديا أولاً</option></select></label>';
+    anchor.parentNode.insertBefore(b, anchor.nextSibling);
+    b.querySelector('#mkImgMode').value = IMG_MODE();
+    b.querySelector('#mkImgMode').onchange = (e) => { try { localStorage.setItem('mkImgMode', e.target.value); } catch {} };
+    b.querySelector('#mkImgResume').onclick = () => { clearTimeout(autoTimer); autoTimer = null; autoRounds = 9; resumeImages(); };
+    return b;
+  }
+  function refreshImgBar(msg) {
+    const b = imgBar(); if (!b) return; const p = currentProject;
+    const n = p && p.paper && p.scenes ? pendingCount(p.scenes) : 0;
+    const show = !!msg || n > 0;
+    b.classList.toggle('hidden', !show); b.style.display = show ? 'flex' : 'none';
+    const t = b.querySelector('#mkImgBarTxt'); const btn = b.querySelector('#mkImgResume');
+    if (t) t.textContent = msg || `🖼️ ${n} مشهداً بصورة أرشيفية/مستعارة بدل صورة ذكاء اصطناعي (غالباً بسبب حد التوليد). اضغط «أكمل» لاستكمال الناقص دون إعادة ما نجح.`;
+    if (btn) btn.disabled = resuming;
+  }
+  async function resumeImages() {
+    if (resuming || running) return; const p = currentProject;
+    if (!p || !p.paper || !Array.isArray(p.scenes) || !p.scenes.length) { toast('لا يوجد مشروع ورقي لإكماله'); return; }
+    resuming = true; refreshImgBar('⏳ إكمال الصور…');
+    try {
+      const eng = E(); if (eng.resetImgCool) eng.resetImgCool();
+      const before = pendingCount(p.scenes);
+      const rep = await genImages(p.scenes, p.styleBible || '', (pc, m) => { const t = $('mkImgBarTxt'); if (t) t.textContent = '⏳ ' + m; }, { resume: true, noStock: false });
+      p.imgReport = rep; try { await idbPutProject(p); } catch {}
+      try { renderScenesList(); } catch {} try { saveProjectLocal(true); } catch {}
+      const after = pendingCount(p.scenes);
+      toast(after ? `تم استكمال ${Math.max(0, before - after)} مشهداً، وبقي ${after} (حد التوليد). اضغط «أكمل» لاحقاً.` : '✅ اكتملت صور كل المشاهد');
+    } catch (e) { toast('تعذّر إكمال الصور: ' + e.message); } finally { resuming = false; refreshImgBar(); }
+  }
+  /* بعد الإنتاج: إن بقي ناقص تُعاد المحاولة تلقائياً بعد دقيقة (حتى جولتين) والفيديو قابل للتشغيل أثناء ذلك */
+  function scheduleAuto() {
+    clearTimeout(autoTimer); autoTimer = null; const p = currentProject;
+    if (!p || !p.paper || autoRounds >= 2 || !pendingCount(p.scenes) || IMG_MODE() === 'stock') return;
+    autoRounds++; autoTimer = setTimeout(async () => { autoTimer = null; await resumeImages(); scheduleAuto(); }, (CFG.autoWaitMs || 60000));
+  }
+  setInterval(() => { try { if (!resuming && !running) refreshImgBar(); } catch {} }, 3000);
 
   /* ───────────────────────────── 4) خط الإنتاج ───────────────────────────── */
   let running = false;
@@ -11912,7 +12534,8 @@ ${part.join('\n')}
       setP(6, `1/5 الكاتب يكتب النص كاملاً دفعة واحدة (${mins} دقيقة)…`);
       const { meta, provider } = await writeScript(topic, genre, mins, setP);
       const script = String(meta.script).replace(/\r/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-      const project = { id: 'pro_' + Date.now(), paper: true, title: meta.title || topic, genre, aspectRatio: aspect, opuscarStyle: 'auto-free', opuscarTheme: 'film', backdropMode: 'fullbleed_no_bg', customStyleName: 'قصاصات ورقية', customPalette: { bg: '#0b0d12', bg2: '#05060a', fg: '#ffffff', accent: '#ffd23f', accentText: '#111', grid: 'rgba(255,255,255,0.05)', frame: '#f6efdc', rough: false },
+      const LIBMETA = libMeta(); window.__mkLibStyle = LIBMETA.enName;
+      const project = { id: 'pro_' + Date.now(), paper: true, title: meta.title || topic, genre, aspectRatio: aspect, opuscarStyle: LIBMETA.slug, opuscarTheme: LIBMETA.theme, libTheme: LIBMETA.theme, libStyle: LIBMETA.enName, sceneMode: sceneMode(), backdropMode: 'fullbleed_no_bg', customStyleName: sceneMode() === 'lib' ? ('Lemo-Opuscar · ' + LIBMETA.enName) : 'قصاصات ورقية', customPalette: { bg: '#0b0d12', bg2: '#05060a', fg: '#ffffff', accent: '#ffd23f', accentText: '#111', grid: 'rgba(255,255,255,0.05)', frame: '#f6efdc', rough: false },
         voiceInstruction: meta.voiceInstruction || '', geminiVoice: meta.geminiVoice || '', secondVoice: '', multiSpeaker: false, seoSummary: meta.seoSummary || '', seoTags: Array.isArray(meta.seoTags) ? meta.seoTags : [], thumbText: meta.thumbText || '', altTitles: [], script, scenes: [] };
       currentProject = project;
       try { eng.showTitles && eng.showTitles({ title: project.title, altTitles: [], thumbText: project.thumbText }); } catch {}
@@ -11946,11 +12569,12 @@ ${part.join('\n')}
       currentProject = project; currentSceneIdx = 0;
       try { $('movieTitleDisplay').textContent = project.title; $('activeStyleBadge').textContent = 'قصاصات ورقية'; } catch {}
       renderScenesList(); try { updateSeoPackPanel(project); } catch {} saveProjectLocal();
-      setP(100, `تم: ${scenes.length} مشهد · ${rep.ok}/${rep.total} صورة · الكاتب: ${provider}`);
+      setP(100, `تم: ${scenes.length} مشهد · ${rep.ok}/${rep.total} صورة${rep.pending ? ' (' + rep.pending + ' أرشيفية مؤقتاً)' : ''} · الكاتب: ${provider}`);
       const banner = $('directorAuditBanner');
       if (banner) { banner.classList.remove('hidden'); banner.innerHTML = `✅ <strong>اكتمل الإنتاج:</strong> ${scenes.length} مشهداً من نص واحد · صوت واحد ${Math.round(buf.duration)}ث · ${scenes.filter((s) => s.scrap).length} قصاصة ورقية · ${rep.ok}/${rep.total} صورة${rep.failedScenes ? ` — <b>${rep.failedScenes} مشهداً فشلت صورها</b> (تكرّرت أقرب صورة؛ السبب: ${clip(rep.reason, 160) || 'مزودات الصور مشغولة'})` : ''}`; }
-      if (rep.failedScenes) toast(`⚠️ فشل توليد ${rep.failedScenes} صورة — راجع الشريط الأخضر للسبب`);
+      if (rep.pending) toast(`⚠️ ${rep.pending} مشهداً بلا صورة ذكاء اصطناعي (حد التوليد) — وُضعت صور أرشيفية مؤقتاً. سيُكمل الاستوديو تلقائياً، أو اضغط «أكمل».`);
       startPlayback();
+      try { autoRounds = 0; refreshImgBar(); scheduleAuto(); } catch {}
     } catch (e) {
       setP(0, 'خطأ: ' + e.message); toast('تعذّر الإنتاج: ' + e.message);
     } finally { running = false; try { releaseWakeLock(); } catch {} if (btnA) btnA.disabled = false; if (btnB) btnB.disabled = false; }
@@ -12099,6 +12723,7 @@ ${part.join('\n')}
     ctx.drawImage(vignette(W, H), 0, 0);
     // حبيبات فيلم خفيفة
     const gp = grainPattern(W); ctx.save(); ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.55; const gx = (Math.random() * 256) | 0, gy = (Math.random() * 256) | 0; ctx.fillStyle = ctx.createPattern(gp, 'repeat'); ctx.translate(-gx, -gy); ctx.fillRect(0, 0, W + 256, H + 256); ctx.restore();
+    if (sc.lib && window.MkLib && currentProject.sceneMode !== 'paper') { try { window.MkLib.draw(ctx, sc, idx, t, dur, W, H, currentProject.libTheme || 'datamap', getOrLoadImage, currentProject.scenes[idx + 1]); } catch (e) { console.warn('lib', e); } }
     drawScrap(sc, idx, t, dur, W, H);
     if (showCaptions) drawCaptions(sc, t, W, H);
     if (idx === currentProject.scenes.length - 1) { const f = clamp((t - (dur - 0.9)) / 0.9, 0, 1); if (f > 0) { ctx.fillStyle = `rgba(0,0,0,${f})`; ctx.fillRect(0, 0, W, H); } }
@@ -12126,6 +12751,14 @@ ${part.join('\n')}
       }
       return origAudit(project, onStatus);
     };
+    /* اختيار تركيب المشاهد: مكتبة Lemo-Opuscar (افتراضي) أو قصاصات ورقية */
+    try {
+      const sel = $('opuscarStyleSelect'); if (sel && !$('mkSceneMode')) {
+        const d = document.createElement('div'); d.style.cssText = 'margin-top:6px;display:flex;gap:6px;align-items:center;font-size:11px;color:#cbd5e1';
+        d.innerHTML = '<span>تركيب المشاهد:</span><select id="mkSceneMode" class="bg-[#07090e] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-amber-300 font-bold" style="flex:1"><option value="lib">مشاهد متحركة من مكتبة Lemo-Opuscar بين الصور</option><option value="paper">قصاصات ورقية فوق الصور</option></select>';
+        sel.parentNode.parentNode.appendChild(d); const m = $('mkSceneMode'); m.value = sceneMode(); m.onchange = () => { try { localStorage.setItem('mkSceneMode', m.value); } catch {} };
+      }
+    } catch (e) { console.warn('scene mode ui', e); }
     window.runProductionPipeline = (exec) => run(!!exec);
     window.startAutonomousProduction = () => run(false);
     window.startExecutiveDirectorProduction = () => run(true);
@@ -12133,7 +12766,7 @@ ${part.join('\n')}
     try { if (currentProject && currentProject.id === 'petroleum_pro_opuscar') { currentProject = JSON.parse(JSON.stringify(DEFAULT_PROJECT)); applyLoadedProjectToUi(currentProject); } } catch {}
     try { renderSceneFrame(currentSceneIdx || 0, 0.35); } catch {}
   }
-  window.MkPaper = { run, writeScript, directScenes, genImages, renderPaper, buildScrap, CFG, install };
+  window.MkPaper = { sceneMode, libMeta, fixLib, run, writeScript, directScenes, genImages, resumeImages, stockImage, refreshImgBar, renderPaper, buildScrap, CFG, install };
   if (document.readyState === 'complete') setTimeout(install, 400); else window.addEventListener('load', () => setTimeout(install, 600));
 })();
 
