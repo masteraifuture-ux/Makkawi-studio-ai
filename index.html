@@ -8735,7 +8735,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     // تحليل رابط يوتيوب: Gemini يشاهد الفيديو (اختيارياً) ثم تراجع تلقائي للوضع الخفيف
     if (o.videoUrl) {
       const url = o.videoUrl; const mode = (window.MkResearch && window.MkResearch.cfg().ytMode) || 'auto';
-      const o2 = Object.assign({}, o, { videoUrl: null, role: 'main' }); let videoErr = '';
+      const o2 = Object.assign({}, o, { videoUrl: null, role: 'title' }); let videoErr = '';
       if (mode !== 'light' && hostKeys('gemini').length) {
         try { if (onStatus) onStatus('Gemini يشاهد الفيديو مباشرة (قد يستهلك رموزاً كثيرة)…'); const r = await callAi(prompt, Object.assign({}, o2, { _video: url })); r.videoMode = 'full'; return r; }
         catch (e) { videoErr = e.message; if (mode === 'full') throw e; if (onStatus) onStatus('تعذّر تحليل الفيديو مباشرة (' + clip(e.message, 70) + ') ← الوضع الخفيف'); logDec('ℹ️ تحليل الفيديو المباشر فشل: ' + clip(videoErr, 120)); }
@@ -8761,12 +8761,17 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
 
     const tryGemini = async () => {
       let sawRate = false, minWait = 0, tried = 0;
-      const modelList = (cfg.textModels || []).concat(role === 'aux' ? [] : (cfg.textFallback || []));
+      let modelList = (cfg.textModels || []).concat(role === 'aux' ? [] : (cfg.textFallback || []));
+      /* المهام القصيرة (اختيار موضوع/عناوين) وتحليل الفيديو: النموذج السريع أولاً، فالبطيء لا يجمّد الواجهة دقائق */
+      const quick = (role !== 'main' && role !== 'aux') || !!o._video;
+      if (quick && (cfg.textFallback || []).length) modelList = (cfg.textFallback || []).concat(cfg.textModels || []);
       const mins0 = Math.max(1, Number($('durationSelect')?.value) || 3);
-      const tmo = role === 'main' ? Math.min(240000, 90000 + mins0 * 12000) : (cfg.textTimeoutShort || 70000);
+      const tmo = o._video ? 80000 : role === 'main' ? Math.min(240000, 90000 + mins0 * 12000) : Math.min(45000, cfg.textTimeoutShort || 45000);
       const ordered = window.MkPool ? window.MkPool.order(gem.map((g) => g.key), 'text', cfg.textModels).map((x) => gem.find((g) => g.key === x.key)) : gem;
       for (const model of modelList) {
+        let slowModel = false;
         for (const c of ordered) {
+          if (slowModel) break; /* انتهت مهلة هذا النموذج مع مفتاح: لا نكرّرها مع بقية المفاتيح */
           const ck = c.key + '|' + model;
           if (isCool(ck)) { sawRate = true; const w = window.MkPool ? window.MkPool.isCool(ck) : 0; minWait = minWait ? Math.min(minWait, w || minWait) : w; errors.push(`${c.label}: ${window.MkPool ? window.MkPool.why(ck) : 'في راحة'}`); continue; }
           for (let attempt = 0; attempt < 2; attempt++) {
@@ -8789,7 +8794,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
               if (e.status === 403 || e.status === 401) { errors.push(`${c.label}: مفتاح مرفوض (${clip(msg, 60)})`); break; }
               if (e.status === 404) { errors.push(`${c.label}: النموذج ${model} غير متاح لهذا المفتاح`); break; }
               if (o._video && e.status === 400) { errors.push(`${c.label}: رُفض الفيديو (${clip(msg, 90)})`); return { fail: true, stop: true }; }
-              if (e.name === 'AbortError') { errors.push(`${c.label} · ${model}: تأخر أكثر من ${Math.round(tmo / 1000)}ث ← التالي`); if (onStatus) onStatus(`${model} بطيء — الانتقال لخيار أسرع…`); break; }
+              if (e.name === 'AbortError') { slowModel = true; errors.push(`${c.label} · ${model}: تأخر أكثر من ${Math.round(tmo / 1000)}ث ← التالي`); if (onStatus) onStatus(`${model} بطيء — الانتقال لخيار أسرع…`); break; }
               if ((e.status >= 500 || e instanceof TypeError) && attempt === 0) { await sleep(2500); continue; }
               errors.push(`${c.label}: ${clip(msg, 90)}`); void kind; break;
             }
@@ -9182,7 +9187,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     try { trends = window.MkResearch ? await window.MkResearch.hot(2200) : ''; } catch {}
     const persona = WRITERS[personaFor(genre)] || {};
     const prompt = `أنت محرر قناة يوتيوب عربية ناجحة في قسم «${g.label || genre}». اختر موضوع الحلقة القادمة وعنوانها.\n${hint ? `ميل المستخدم/فكرته الأولية: «${hint}» — طوّرها أو اختر أفضل منها.\n` : ''}${trends ? `مصادر الترند الحقيقية الآن — التقط منها طلباً حقيقياً من الجمهور أو اربط بين عدة إشارات:\n${trends}\n` : ''}معايير الاختيار: موضوع يمكن توثيقه بمصادر حقيقية، فيه سؤال أو لغز يثير الفضول، لم يُستهلك حتى الملل، يتبع ما يبحث عنه الناس فعلاً، ومناسب لأسلوب (${persona.label || 'عام'}).\n${titleGuide(genre)}\nأعد JSON فقط: {\"topic\":\"جملة موضوع واضحة 8-18 كلمة\",\"title\":\"أقوى عنوان وفق الدليل\",\"altTitles\":[\"9 عناوين بديلة\"],\"thumbText\":\"نص الصورة المصغرة 2-4 كلمات\",\"why\":\"سبب الاختيار في جملة (اذكر الإشارة الرائجة التي بنيت عليها)\",\"alternatives\":[\"5 مواضيع بديلة قصيرة\"]}`;
-    const res = await callAi(prompt, { useSearch: false, role: 'title' });
+    const res = await callAi(prompt, { useSearch: false, role: 'title', onStatus: (m) => { const b = $('mkPickTopicBtn'); if (b && b.disabled) b.textContent = '⏳ ' + clip(m, 38); } });
     const p = res.parsed || {}; const topic = String(p.topic || p.title || '').trim(); if (!topic) throw new Error('لم يعد Gemini موضوعاً');
     const inp = $('topicInput'); if (inp) { inp.value = topic; inp.dispatchEvent(new Event('input', { bubbles: true })); }
     logDec(`🎯 اختار Gemini 3.8 الموضوع: «${topic}» — ${p.why || ''}`);
