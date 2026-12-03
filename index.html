@@ -8713,7 +8713,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     openai: ['https://api.openai.com/v1/chat/completions', ['gpt-4o-mini']],
     xai: ['https://api.x.ai/v1/chat/completions', ['grok-3-mini']],
   };
-  async function otherProvider(provider, key, prompt) {
+  async function otherProvider(provider, key, prompt, maxTok) {
     if (provider === 'anthropic') {
       const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true', 'Content-Type': 'application/json' }, body: JSON.stringify({ model: 'claude-haiku-4-5', max_tokens: 8000, messages: [{ role: 'user', content: prompt }] }) });
       const d = await r.json().catch(() => ({})); if (!r.ok) throw new ApiErr(d?.error?.message || 'HTTP ' + r.status, r.status, 0, false); return { text: d?.content?.[0]?.text || '', model: 'claude-haiku-4-5' };
@@ -8722,10 +8722,11 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     let last;
     for (const model of models) {
       try {
-        const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: provider === 'groq' ? 4500 : 8000, ...(provider === 'openai' || provider === 'groq' ? { response_format: { type: 'json_object' } } : {}) }) });
+        const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTok || (provider === 'groq' ? 6000 : 8000), ...(provider === 'openai' || provider === 'groq' ? { response_format: { type: 'json_object' } } : {}) }) });
         const d = await r.json().catch(() => ({})); if (!r.ok) { const ra = parseFloat(r.headers.get('retry-after') || '0') * 1000; const em = (typeof d?.error === 'string' ? d.error : d?.error?.message) || 'HTTP ' + r.status; throw new ApiErr(em, r.status, ra || 0, /per ?day|daily|PerDay|TPD/i.test(em)); }
+        if (d?.choices?.[0]?.finish_reason === 'length') throw new ApiErr('الرد انقطع عند حد المخرجات (' + model + ') — يُجرَّب نموذج/مزود آخر', 0, 0, false);
         return { text: d?.choices?.[0]?.message?.content || '', model };
-      } catch (e) { last = e; if (e.status === 429 || e.status === 401 || e.status === 403 || e.status === 402) break; }
+      } catch (e) { last = e; if (e.status === 401 || e.status === 403 || e.status === 402 || (e.status === 429 && provider !== 'groq')) break; }
     }
     throw last || new Error('فشل');
   }
@@ -8733,13 +8734,13 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
   const PREF_OTHERS = ['groq', 'openrouter', 'xai', 'openai', 'anthropic'];
   const geminiList = () => hostKeys('gemini').map((key, i) => ({ provider: 'gemini', key, label: 'Gemini ' + (i + 1) }));
   const othersList = () => PREF_OTHERS.flatMap((pv) => { const ks = hostKeys(pv); return ks.map((key, i) => ({ provider: pv, key, label: pv + (ks.length > 1 ? ' ' + (i + 1) : '') })); });
-  async function runOthers(list, full, errors, onStatus) {
+  async function runOthers(list, full, errors, onStatus, maxTok) {
     for (const c of list) {
       const ck = c.key + '|' + c.provider; const left = window.MkPool ? window.MkPool.isCool(ck, c.provider) : 0;
       if (left > 0) { errors.push(`${c.label}: ${window.MkPool.why(ck, c.provider)}`); continue; }
       try {
         if (onStatus) onStatus(`مزود بديل: ${c.label}…`);
-        const { text, model } = await otherProvider(c.provider, c.key, full);
+        const { text, model } = await otherProvider(c.provider, c.key, full, maxTok);
         const parsed = window.robustParseJson(text);
         window.MkPool && window.MkPool.ok(ck, 'text', c.provider);
         return { parsed, provider: c.label, model };
@@ -8939,7 +8940,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     if (glast && onStatus) onStatus('الكتابة عبر Groq/البدائل أولاً (Gemini محجوز للصوت والفيديو المرجعي)…');
     for (const step of sequence) {
       if (step === 'gemini' && (role !== 'aux' || cfg.auxGemini) && gem.length) { const r = await geminiRound(); if (r) return r; if (o._video) break; }
-      if (step === 'others' && others.length && !strict) { const r = await runOthers(others, full, errors, onStatus); if (r) return r; }
+      if (step === 'others' && others.length && !strict) { const r = await runOthers(others, full, errors, onStatus, role === 'main' ? 7500 : 4000); if (r) return r; }
     }
     const why = errors.slice(0, 4).join(' | ') || 'لا مزود متاح';
     if (strict) throw new Error(`تعذّرت الكتابة بـ Gemini 3.8 (${why}). أضف مفتاح Gemini آخر، أو انتظر تجدد الحصة، أو افتح 🎬 المحرك ← 📊 المفاتيح والحصص لرؤية التفاصيل.`);
@@ -12021,6 +12022,208 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
 
 </script>
 <script>
+/* studio-ui.js — تنظيم واجهة الاستوديو (window.MkUI)
+ * يعيد ترتيب الصفحة دون تغيير أي معرّف أو دالة (نقل عقد فقط) ويضيف:
+ *  - شريط تنقل سفلي ثابت بأيقونات كبيرة ملوّنة (إعداد · معاينة · ⚡إنتاج · مشاهد · نشر · المدير)
+ *  - زرّا الإنتاج كبيران تحت الحقول الأساسية مباشرة مع شريط التقدم تحتهما
+ *  - خيارات متقدمة (الأسلوب البصري، مرجع يوتيوب، إطار السرد، تعليم الفريق) داخل قسم قابل للطي
+ *  - أقسام النشر والأرشيف قابلة للطي، وأزرار علوية ومعاينة أكبر وبألوان واضحة
+ * يمكن إيقافه: localStorage.mk_ui = 'off' ثم إعادة التحميل. */
+(() => {
+  'use strict';
+  if (window.MkUI) return;
+  const $ = (id) => document.getElementById(id);
+  const LS = 'mk_ui';
+  const enabled = () => { try { return localStorage.getItem(LS) !== 'off'; } catch { return true; } };
+  const setEnabled = (v) => { try { localStorage.setItem(LS, v ? 'on' : 'off'); } catch {} };
+
+  const CSS = `
+  body.mkui{padding-bottom:calc(104px + env(safe-area-inset-bottom))}
+  body.mkui #toast{bottom:112px!important}
+  body.mkui #mgr-fab{display:none!important}
+  .ui-target{scroll-margin-top:104px}
+  /* ───── الشريط السفلي ───── */
+  #uiNav{position:fixed;left:50%;transform:translateX(-50%);bottom:0;z-index:9980;width:100%;max-width:760px;display:flex;align-items:flex-end;justify-content:space-around;gap:2px;padding:6px 6px calc(7px + env(safe-area-inset-bottom));background:rgba(9,11,16,.97);backdrop-filter:blur(12px);border-top:1px solid rgba(255,255,255,.14);border-radius:22px 22px 0 0;box-shadow:0 -10px 30px rgba(0,0,0,.55)}
+  .uin{position:relative;flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:4px;background:none;border:0;color:#94a3b8;font:800 11px/1.1 inherit;font-family:inherit;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+  .uin i{font-style:normal;width:46px;height:46px;border-radius:15px;display:grid;place-items:center;font-size:25px;background:var(--c);box-shadow:0 3px 10px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.3);transition:transform .12s}
+  .uin:active i{transform:scale(.9)}
+  .uin.on{color:#fff}.uin.on i{outline:2px solid #fff;outline-offset:2px}
+  .uin.main i{width:62px;height:62px;border-radius:50%;margin-top:-26px;font-size:30px;border:4px solid #090b10;box-shadow:0 6px 18px rgba(251,191,36,.5)}
+  .uin.main{color:#fde68a;font-size:12px}
+  .uin b{position:absolute;top:-4px;inset-inline-end:calc(50% - 30px);min-width:17px;height:17px;border-radius:9px;background:#ef4444;color:#fff;font-size:10px;display:none;place-items:center;padding:0 4px}
+  /* ───── الأزرار العلوية ───── */
+  header .ui-hb{font-size:13px!important;font-weight:900!important;padding:9px 13px!important;border-radius:14px!important;color:#fff!important;border:0!important;box-shadow:0 3px 9px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.28)!important;background:var(--c)!important;line-height:1}
+  header .ui-hb:active{transform:scale(.95)}
+  /* ───── بطاقات الأقسام ───── */
+  body.mkui #uiSetup{border-top:4px solid #fbbf24}
+  body.mkui #uiPreview{border-top:4px solid #22c55e}
+  body.mkui #rightStudioPanel{border-top:4px solid #3b82f6}
+  body.mkui #uiPublish>summary,body.mkui #uiArchive>summary{border-top:4px solid #a855f7}
+  body.mkui #uiArchive>summary{border-top-color:#14b8a6}
+  .ui-sum{list-style:none;cursor:pointer;display:flex;align-items:center;gap:10px;padding:14px 16px;font-weight:900;font-size:14px;color:#e2e8f0;background:#0d1017;border:1px solid rgba(255,255,255,.1);border-radius:16px}
+  .ui-sum::-webkit-details-marker{display:none}
+  .ui-sum i{font-style:normal;font-size:22px}
+  .ui-sum::after{content:'▾';margin-inline-start:auto;font-size:16px;color:#94a3b8}
+  details[open]>.ui-sum::after{content:'▴'}
+  details[open]>.ui-sum{border-bottom-left-radius:0;border-bottom-right-radius:0}
+  #uiPublish>section,#uiArchive>section{border-top-left-radius:0!important;border-top-right-radius:0!important}
+  #uiAdv{border:1px solid rgba(251,191,36,.35);border-radius:16px;background:rgba(251,191,36,.05);overflow:hidden}
+  #uiAdv>summary{color:#fde68a;border-radius:0;border:0;background:transparent}
+  #uiAdv .ui-advBody{padding:4px 12px 12px;display:grid;gap:10px}
+  /* ───── حقول الإعداد ───── */
+  body.mkui #setupFieldsBody label{font-size:12px!important;color:#e2e8f0!important}
+  body.mkui #setupFieldsBody select,body.mkui #setupFieldsBody input[type=text],body.mkui #setupFieldsBody input[type=url]{min-height:46px;font-size:13px!important;border-radius:14px!important}
+  #uiQuick{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end}
+  #uiQuick>*{width:100%!important;grid-column:auto!important}
+  #uiPrimary{grid-column:1/-1;display:grid;gap:10px}
+  #uiPrimary .ui-btns{display:grid!important;grid-template-columns:1fr 1.25fr;gap:10px}
+  #uiPrimary button{min-height:58px;font-size:15px!important;font-weight:900!important;border-radius:18px!important;white-space:normal!important;line-height:1.25;display:flex;align-items:center;justify-content:center;gap:6px}
+  #aiProduceBtn{background:linear-gradient(135deg,#10b981,#059669)!important;color:#fff!important;border:0!important;box-shadow:0 5px 16px rgba(16,185,129,.4)}
+  #execProduceBtn{background:linear-gradient(135deg,#fbbf24,#f97316)!important;color:#1c1917!important;border:0!important;box-shadow:0 5px 18px rgba(251,191,36,.45)}
+  #uiPrimary .ui-note{font-size:11px;color:#94a3b8;text-align:center;line-height:1.7}
+  #mkEngineRow>div{min-width:0}
+  #mkEngineRow button{width:100%;white-space:normal!important;line-height:1.3;min-height:46px;font-size:12.5px!important;font-weight:900!important;border-radius:14px!important}
+  #mkEngineRow .ui-b1{background:linear-gradient(135deg,#8b5cf6,#6d28d9)!important;color:#fff!important;border:0!important}
+  #mkEngineRow .ui-b2{background:linear-gradient(135deg,#f59e0b,#d97706)!important;color:#1c1917!important;border:0!important}
+  #mkEngineRow .ui-b3{background:linear-gradient(135deg,#ef4444,#be123c)!important;color:#fff!important;border:0!important}
+  /* ───── شريط المعاينة ───── */
+  #playBtn{min-height:48px;padding:0 20px!important;font-size:15px!important;font-weight:900!important;border-radius:16px!important;background:linear-gradient(135deg,#fbbf24,#f97316)!important;color:#1c1917!important;border:0!important}
+  button[onclick^="prevScene"],button[onclick^="nextScene"],#muteBtn{min-width:46px;min-height:46px;font-size:19px!important;border-radius:14px!important;background:#2563eb!important;color:#fff!important;border:0!important}
+  #muteBtn{background:#0ea5e9!important}
+  #audioOptionsBtn{min-height:46px;font-size:13px!important;font-weight:800!important;border-radius:14px!important;background:#7c3aed!important;color:#fff!important;border:0!important}
+  button[onclick^="runManualAudit"]{min-height:46px;font-size:13px!important;font-weight:800!important;border-radius:14px!important;background:#0d9488!important;color:#fff!important;border:0!important}
+  #mkTurboBtn{min-width:46px;min-height:46px;font-size:19px!important;border-radius:14px!important;background:#db2777!important;color:#fff!important;border:0!important}
+  #exportVideoBtn{min-height:50px;padding:0 20px!important;font-size:15px!important;font-weight:900!important;border-radius:16px!important;background:linear-gradient(135deg,#34d399,#10b981)!important;color:#022c22!important;border:0!important;box-shadow:0 4px 14px rgba(16,185,129,.4)}
+  #ffmpegMp4Btn{min-height:46px;font-size:13px!important;font-weight:800!important;border-radius:14px!important;background:#ea580c!important;color:#fff!important;border:0!important}
+  /* ───── تبويبات المشاهد ───── */
+  #tabScenesBtn,#tabInspectorBtn,#tabChatBtn{min-height:42px;font-size:13px!important;font-weight:900!important;padding:0 14px!important;border-radius:12px!important}
+  @media (min-width:1024px){body.mkui{padding-bottom:110px}}
+  `;
+
+  function addCss() {
+    if ($('uiCss')) return; const st = document.createElement('style'); st.id = 'uiCss'; st.textContent = CSS; document.head.appendChild(st);
+  }
+
+  /* ───── الأزرار العلوية ───── */
+  function tagHeader() {
+    const col = { '📁': '#2563eb', 'جديد': '#16a34a', 'مفاتيح': '#d97706', 'أدوات': '#7c3aed' };
+    document.querySelectorAll('header button').forEach((b) => {
+      if (b.closest('#moreToolsMenu') || b.id === 'installAppBtn') return;
+      const t = (b.textContent || '').trim(); const k = Object.keys(col).find((x) => t.includes(x)); if (!k) return;
+      if (b.parentElement && b.parentElement.id && /Menu/i.test(b.parentElement.id)) return;
+      if (b.className.indexOf('text-right') >= 0) return; /* عناصر القائمة المنسدلة */
+      b.classList.add('ui-hb'); b.style.setProperty('--c', col[k]);
+    });
+  }
+
+  /* ───── إعادة ترتيب لوحة الإعداد ───── */
+  let stage = 0; // 0 لم يبدأ، 1 تم الأساسي، 2 تم الفريق
+  function restructure() {
+    const sb = $('setupFieldsBody'); if (!sb) return false;
+    const main = document.querySelector('main'); if (!main) return false;
+    const setupSec = main.children[0]; const g0 = sb.children[0], g1 = sb.children[1];
+    if (!setupSec || !g0 || !g1) return false;
+    if (stage < 1) {
+      const eng = $('mkEngineRow'); if (!eng && !restructure.waited) return false; /* ننتظر وحدات الكاتب قليلاً */
+      setupSec.id = 'uiSetup'; setupSec.classList.add('ui-target');
+      const styleDiv = g0.children[2];
+      const refDiv = g1.children[0], fwDiv = g1.children[1], asp = g1.children[2], dur = g1.children[3], multi = g1.children[4], btns = g1.children[5];
+      const wide = (el) => { if (el) el.style.gridColumn = '1 / -1'; return el; };
+      /* سرعة: الحقول السريعة (المقاس + المدة) */
+      const quick = document.createElement('div'); quick.id = 'uiQuick'; wide(quick);
+      if (asp) quick.appendChild(asp); if (dur) quick.appendChild(dur); if (multi) { multi.style.gridColumn = '1 / -1'; quick.appendChild(multi); }
+      /* الإنتاج */
+      const prim = document.createElement('div'); prim.id = 'uiPrimary'; wide(prim);
+      if (btns) { btns.classList.add('ui-btns'); prim.appendChild(btns); }
+      const note = document.createElement('div'); note.className = 'ui-note'; note.innerHTML = '🧠 <b>المدير</b>: فريق الوكلاء يقرر كل شيء ويتحقق · 🎬 <b>تلقائي</b>: إنتاج مباشر أسرع'; prim.appendChild(note);
+      const ps = $('pipelineStatus'); if (ps) { ps.style.gridColumn = '1 / -1'; prim.appendChild(ps); }
+      /* متقدم */
+      const adv = document.createElement('details'); adv.id = 'uiAdv'; wide(adv);
+      adv.innerHTML = '<summary class="ui-sum"><i>⚙️</i><span>خيارات متقدمة: الأسلوب البصري · مرجع يوتيوب · إطار السرد · تعليم الفريق</span></summary><div class="ui-advBody"></div>';
+      const body = adv.querySelector('.ui-advBody'); [styleDiv, refDiv, fwDiv].forEach((el) => { if (el) { el.style.gridColumn = 'auto'; body.appendChild(el); } });
+      /* الترتيب النهائي داخل الشبكة الأولى */
+      if (eng) g0.appendChild(eng); g0.appendChild(quick); g0.appendChild(prim); g0.appendChild(adv);
+      g1.style.display = 'none';
+      /* ألوان أزرار الكاتب */
+      try {
+        document.querySelectorAll('#mkEngineRow button').forEach((b) => { const t = b.textContent || ''; if (t.includes('اختر لي')) b.classList.add('ui-b1'); else if (t.includes('10')) b.classList.add('ui-b2'); else if (t.includes('افحص')) b.classList.add('ui-b3'); });
+      } catch {}
+      stage = 1;
+    }
+    if (stage < 2) { const team = $('mkTeamBox'); const body = document.querySelector('#uiAdv .ui-advBody'); if (team && body) { body.appendChild(team); stage = 2; } }
+    return true;
+  }
+
+  /* ───── أقسام قابلة للطي ───── */
+  function wrapSection(sec, id, icon, title, open) {
+    if (!sec || sec.dataset.uiWrapped) return null; sec.dataset.uiWrapped = '1';
+    const d = document.createElement('details'); d.id = id; d.className = 'ui-target'; if (open) d.open = true;
+    d.innerHTML = '<summary class="ui-sum"><i>' + icon + '</i><span>' + title + '</span></summary>';
+    sec.parentNode.insertBefore(d, sec); d.appendChild(sec); return d;
+  }
+  function wrapSections() {
+    const main = document.querySelector('main'); if (!main) return;
+    const kids = [...main.children];
+    const pub = kids.find((e) => e.tagName === 'SECTION' && /غلاف يوتيوب/.test(e.textContent || '') && !e.id);
+    const arc = kids.find((e) => e.tagName === 'SECTION' && /استبدال سريع من الأرشيف/.test(e.textContent || '') && !e.id);
+    wrapSection(pub, 'uiPublish', '📦', 'النشر: غلاف يوتيوب وحزمة SEO', true);
+    wrapSection(arc, 'uiArchive', '🗂️', 'استبدال سريع من الأرشيف الحقيقي', false);
+    const g2 = main.children[1]; const pv = g2 && g2.children[0]; if (pv) { pv.id = 'uiPreview'; pv.classList.add('ui-target'); }
+    const rp = $('rightStudioPanel'); if (rp) rp.classList.add('ui-target');
+  }
+
+  /* ───── الشريط السفلي ───── */
+  function go(el) {
+    if (!el) return; try { let p = el; while (p) { if (p.tagName === 'DETAILS') p.open = true; p = p.parentElement; } } catch {}
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+  const ITEMS = [
+    { k: 'setup', ic: '✍️', t: 'إعداد', c: 'linear-gradient(135deg,#fbbf24,#d97706)', tgt: () => $('uiSetup') },
+    { k: 'preview', ic: '▶️', t: 'معاينة', c: 'linear-gradient(135deg,#22c55e,#15803d)', tgt: () => $('uiPreview') },
+    { k: 'make', ic: '⚡', t: 'إنتاج', c: 'linear-gradient(135deg,#fbbf24,#f97316)', main: true },
+    { k: 'scenes', ic: '🎞️', t: 'مشاهد', c: 'linear-gradient(135deg,#3b82f6,#1d4ed8)', tgt: () => $('rightStudioPanel') },
+    { k: 'publish', ic: '📦', t: 'نشر', c: 'linear-gradient(135deg,#a855f7,#7e22ce)', tgt: () => $('uiPublish') },
+    { k: 'mgr', ic: '🧠', t: 'المدير', c: 'linear-gradient(135deg,#ec4899,#be185d)', fab: true },
+  ];
+  function buildNav() {
+    if ($('uiNav')) return; const nav = document.createElement('nav'); nav.id = 'uiNav'; nav.setAttribute('aria-label', 'التنقل');
+    ITEMS.forEach((it) => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'uin' + (it.main ? ' main' : ''); b.dataset.k = it.k; b.style.setProperty('--c', it.c);
+      b.innerHTML = '<i>' + it.ic + '</i><span>' + it.t + '</span>' + (it.fab ? '<b id="uiMgrDot"></b>' : '');
+      b.onclick = () => {
+        if (it.main) { const e = $('execProduceBtn'); if (e) { e.click(); setTimeout(() => { const ps = $('pipelineStatus'); go(ps && !ps.classList.contains('hidden') ? $('uiPrimary') : $('uiSetup')); }, 450); } return; }
+        if (it.fab) { const f = $('mgr-fab'); if (f) f.click(); return; }
+        go(it.tgt());
+      };
+      nav.appendChild(b);
+    });
+    document.body.appendChild(nav);
+    let tick = false;
+    const upd = () => {
+      tick = false; let cur = 'setup'; const ys = [['setup', $('uiSetup')], ['preview', $('uiPreview')], ['scenes', $('rightStudioPanel')], ['publish', $('uiPublish')]];
+      ys.forEach(([k, el]) => { if (el && el.getBoundingClientRect().top < 160) cur = k; });
+      nav.querySelectorAll('.uin').forEach((b) => b.classList.toggle('on', b.dataset.k === cur));
+      const d = $('mgr-dot'), my = $('uiMgrDot'); if (d && my) { const n = (d.textContent || '').trim(); my.textContent = n; my.style.display = n && n !== '0' && getComputedStyle(d).display !== 'none' ? 'grid' : 'none'; }
+    };
+    window.addEventListener('scroll', () => { if (!tick) { tick = true; requestAnimationFrame(upd); } }, { passive: true }); setInterval(upd, 1500); upd();
+  }
+
+  function apply() {
+    if (!enabled()) return; addCss(); document.body.classList.add('mkui'); tagHeader(); wrapSections(); buildNav();
+    let tries = 0;
+    const t = setInterval(() => {
+      tries++; if (tries > 24) restructure.waited = true; /* بعد 12 ثانية نرتّب بما هو موجود */
+      let ok = false; try { ok = restructure(); } catch (e) { console.warn('MkUI', e); }
+      try { tagHeader(); } catch {}
+      if ((ok && stage >= 2) || tries > 40) clearInterval(t);
+    }, 500);
+  }
+  window.MkUI = { enabled, setEnabled, apply, go, restructure };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', apply); else apply();
+})();
+
+</script>
+<script>
 /* ============================================================================
  * studio-lib.js — مشاهد «مكتبة Lemo-Opuscar» المتحركة بين الصور (window.MkLib)
  * رسوم بيانية/زمنية/اقتباس حركي/عدّاد/كشف موضعي/قبل-بعد، تُرسم فوق صورة المشهد بألوان الأسلوب المختار.
@@ -12234,7 +12437,7 @@ if (typeof module === "object" && typeof module.exports === "object") Object.ass
   function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
   function hash(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 
-  const CFG = { libShare: 30, wordsPerMin: 118, scenesMinSec: 3.2, scenesMaxSec: 8.5, imgConcurrency: 5, batch: 40, scrapShare: 0.38, lead: 0.06 };
+  const CFG = { libShare: 30, wordsPerMin: 118, scenesMinSec: 3.2, scenesMaxSec: 8.5, imgConcurrency: 5, batch: 14, scrapShare: 0.38, lead: 0.06 };
 
   /* ───────────────────────────── 1) الكاتب: دفعة واحدة ───────────────────────────── */
   async function writeScript(topic, genre, mins, setP) {
@@ -12323,7 +12526,8 @@ ${part.join('\n')}
 
 أعد JSON فقط: {"styleBible":"...","scenes":[{"i":0,"imagePrompt":"...","cam":"push_in","stock":"Berlin 1933",${LIBMODE ? '"lib":null' : '"scrap":null'}}, ...]}`;
       let out = null;
-      for (let t = 0; t < 2 && !out; t++) { try { const r = await eng.callAi(prompt, { role: 'main' }); if (r && r.parsed && Array.isArray(r.parsed.scenes)) out = r.parsed; } catch (e) { await sleep(800); } }
+      const goodN = (o) => (o && Array.isArray(o.scenes) ? o.scenes.filter((d) => d && /[A-Za-z]{3,}/.test(String(d.imagePrompt || '')) && scenes[Number(d.i)]).length : 0);
+      for (let t = 0; t < 3; t++) { try { const r = await eng.callAi(prompt, { role: 'main' }); const o = r && r.parsed; if (o && Array.isArray(o.scenes) && goodN(o) >= Math.ceil(part.length * 0.8)) { out = o; break; } if (o && goodN(o) > goodN(out)) out = o; setP(60, `3/5 رد المخرج ناقص (${goodN(o)}/${part.length}) — إعادة المحاولة…`); } catch (e) { await sleep(800); } }
       if (out) {
         if (!styleBible && out.styleBible) styleBible = clip(out.styleBible, 300);
         if (Array.isArray(out.characters) && out.characters.length) chars = knownChars(out.characters.concat(chars.filter((c) => !c.builtin).map((c) => ({ aliases: c.aliases, look: c.look }))));
