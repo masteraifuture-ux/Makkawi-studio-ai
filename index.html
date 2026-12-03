@@ -8309,7 +8309,8 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     strictGemini: true,            // الكتابة والصوت بـ Gemini 3.8 حصراً (لا مزود بديل إذا وُجد مفتاح Gemini)
     allowLongSplit: true,          // الأفلام الأطول من حد الصوت الواحد: يُقسَّم الصوت إلى 2-3 طلبات (موزّعة على مفاتيح مختلفة)
     auxGemini: false,              // الوكلاء الثانويون (المدير التنفيذي/فحص الجودة) لا يستهلكون Gemini أبداً إلا إن فعّلت هذا الخيار
-    cfgV: 7,
+    geminiLast: true,              // Gemini للصوت ومشاهدة الفيديو المرجعي فقط: الكتابة والعناوين والأفكار عبر Groq/OpenRouter/... أولاً، وGemini احتياط أخير
+    cfgV: 8,
     clarity: false,                 // المرحلة 8: سيناريو واضح وبسيط ومحايد (جمل قصيرة، بلا تعقيد، بلا أرقام مختلقة)
     cleanDoc: false,                // المرحلة 8: أسلوب وثائقي نظيف (صورة كاملة واحدة لكل جملة، بلا مكعبات ولا رسوم عشوائية)
     textFallback: ['gemini-3.6-flash', 'gemini-3.5-flash'],  // نماذج Gemini أسرع تُجرَّب فقط إذا تأخر 3.8 أو فشل
@@ -8323,6 +8324,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
   if ((cfg.cfgV || 0) < 5) { cfg.allowLongSplit = true; cfg.cfgV = 5; try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch {} }
   if ((cfg.cfgV || 0) < 7) { cfg.clarity = false; cfg.cleanDoc = false; cfg.cfgV = 7; try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch {} }
   if ((cfg.cfgV || 0) < 6) { cfg.clarity = true; cfg.cleanDoc = true; cfg.textFallback = DEF.textFallback; cfg.textTimeoutShort = DEF.textTimeoutShort; cfg.cfgV = 6; try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch {} }
+  if ((cfg.cfgV || 0) < 8) { cfg.geminiLast = true; cfg.cfgV = 8; try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch {} }
   const saveCfg = () => { try { localStorage.setItem(LS, JSON.stringify(cfg)); } catch {} };
 
   const $ = (id) => document.getElementById(id);
@@ -8720,7 +8722,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     let last;
     for (const model of models) {
       try {
-        const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 8000, ...(provider === 'openai' || provider === 'groq' ? { response_format: { type: 'json_object' } } : {}) }) });
+        const r = await fetch(url, { method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' }, body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: provider === 'groq' ? 4500 : 8000, ...(provider === 'openai' || provider === 'groq' ? { response_format: { type: 'json_object' } } : {}) }) });
         const d = await r.json().catch(() => ({})); if (!r.ok) { const ra = parseFloat(r.headers.get('retry-after') || '0') * 1000; const em = (typeof d?.error === 'string' ? d.error : d?.error?.message) || 'HTTP ' + r.status; throw new ApiErr(em, r.status, ra || 0, /per ?day|daily|PerDay|TPD/i.test(em)); }
         return { text: d?.choices?.[0]?.message?.content || '', model };
       } catch (e) { last = e; if (e.status === 429 || e.status === 401 || e.status === 403 || e.status === 402) break; }
@@ -8840,7 +8842,8 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     parts.push({ text: full });
     (inlineParts || []).forEach((ip) => { if (ip?.data && ip?.mimeType) parts.push({ inlineData: { mimeType: ip.mimeType, data: ip.data } }); });
     const errors = [];
-    const strict = role === 'main' && cfg.strictGemini && gem.length > 0;
+    const glast = !!cfg.geminiLast && !o._video && others.length > 0;
+    const strict = role === 'main' && cfg.strictGemini && gem.length > 0 && !glast;
 
     /* المهام القصيرة: نرسل لعدة (مفتاح × نموذج) معاً بفارق 3ث ونأخذ أول نجاح — يتجاوز ازدحام نموذج بعينه */
     const hedged = async (quickModels, keys) => {
@@ -8932,9 +8935,10 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     };
 
     const geminiOk = gem.length && (role !== 'aux' || cfg.auxGemini);
-    const sequence = role === 'aux' ? ['others', 'gemini'] : ['gemini', 'others'];
+    const sequence = (role === 'aux' || glast) ? ['others', 'gemini'] : ['gemini', 'others'];
+    if (glast && onStatus) onStatus('الكتابة عبر Groq/البدائل أولاً (Gemini محجوز للصوت والفيديو المرجعي)…');
     for (const step of sequence) {
-      if (step === 'gemini' && geminiOk) { const r = await geminiRound(); if (r) return r; if (o._video) break; }
+      if (step === 'gemini' && (role !== 'aux' || cfg.auxGemini) && gem.length) { const r = await geminiRound(); if (r) return r; if (o._video) break; }
       if (step === 'others' && others.length && !strict) { const r = await runOthers(others, full, errors, onStatus); if (r) return r; }
     }
     const why = errors.slice(0, 4).join(' | ') || 'لا مزود متاح';
@@ -9353,7 +9357,8 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
         🔑 مفاتيح Gemini: <b>${gemN}</b> ${gemN ? '' : '<span style="color:#f87171">(أضف مفتاحاً مجانياً من aistudio.google.com)</span>'} · مفتاح HuggingFace: <b>${hfN ? 'موجود (حصة أكبر للصور)' : 'غير موجود (تعمل الصور بدونه بحصة أقل)'}</b><br>
         🗂️ الأقسام: <b>${nG}</b> · الشخصيات: <b>${Object.keys(WRITERS).filter((k) => !WRITERS[k].hidden).length - 1}</b> · اللهجات: <b>${Object.keys(DIALECTS).length}</b>
       </div></div>
-      <div class="mgr-card"><label style="display:flex;gap:8px;align-items:center;font-size:12px"><input type="checkbox" id="mk-strict" ${cfg.strictGemini ? 'checked' : ''}> Gemini 3.8 حصراً للكتابة (لا مزود بديل ما دام لديك مفتاح Gemini)</label>
+      <div class="mgr-card"><label style="display:flex;gap:8px;align-items:center;font-size:12px"><input type="checkbox" id="mk-glast" ${cfg.geminiLast ? 'checked' : ''}> Gemini للصوت ومشاهدة الفيديو المرجعي فقط (الكتابة والعناوين عبر Groq/OpenRouter أولاً، وGemini احتياط)</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="mk-strict" ${cfg.strictGemini ? 'checked' : ''}> Gemini 3.8 حصراً للكتابة (لا مزود بديل ما دام لديك مفتاح Gemini)</label>
         <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="mk-split" ${cfg.allowLongSplit ? 'checked' : ''}> السماح بأفلام أطول من ${cfg.maxVoiceMin} دقائق (تقسيم الصوت إلى 2–3 طلبات)</label>
         <div class="mgr-note" style="margin-top:6px">حد مخرجات Gemini TTS = 16384 رمزاً ≈ 10.9 دقيقة صوت للطلب الواحد؛ لذلك الأفلام الأطول تُقسَّم عند حدود المشاهد إلى 2–3 طلبات، وكل طلب يذهب لمفتاح مختلف (الأقل استهلاكاً). إن أوقفت الخيار قُصّرت الأفلام إلى ${cfg.maxVoiceMin} دقائق.</div></div>
       <div class="mgr-row"><button class="mgr-btn sm" id="mk-t-text">✍️ اختبر الكتابة 3.8</button><button class="mgr-btn sm" id="mk-t-tts">🎙️ اختبر الصوت 3.8</button><button class="mgr-btn sm" id="mk-t-img">🖼️ اختبر FLUX</button><button class="mgr-btn sm sec" id="mk-t-topic">🎯 اختبر اختيار موضوع</button></div>
@@ -9361,6 +9366,7 @@ youtube_1080p · loudnorm_youtube · vertical_blur · vertical_crop · fade_inou
     const out = el.querySelector('#mk-out');
     const say = (h) => { out.innerHTML = h; };
     try { renderExtra(el); } catch (e) { console.warn('MkEngine extra', e); }
+    el.querySelector('#mk-glast').onchange = (e) => { cfg.geminiLast = e.target.checked; saveCfg(); };
     el.querySelector('#mk-strict').onchange = (e) => { cfg.strictGemini = e.target.checked; saveCfg(); };
     el.querySelector('#mk-split').onchange = (e) => { cfg.allowLongSplit = e.target.checked; saveCfg(); };
     el.querySelector('#mk-t-text').onclick = async () => {
@@ -12381,9 +12387,27 @@ ${part.join('\n')}
     return { type, text: clip(String(s.text).trim(), 40), sub: clip(String(s.sub || '').trim(), 40), atWord, imagePrompt: type === 'image' ? clip(s.imagePrompt || '', 500) : '' };
   }
 
+  /* إنقاذ المشاهد التي فشلت صورتها: بدل صورة مستعارة مكررة نضع فوقها مشهداً من مكتبة Lemo-Opuscar (رقم أو عبارة)،
+     بحد أقصى LIBMAX% من كل المشاهد. يُزال تلقائياً عند نجاح صورة حقيقية في «أكمل». */
+  function libRescue(scenes) {
+    if (sceneMode() !== 'lib' || !window.MkLib) return 0;
+    const N = scenes.length, max = Math.ceil(N * LIBMAX() / 100); let n = scenes.filter((x) => x.lib).length, k = 0;
+    const num = /(?:\d[\d.,]{2,}|[٠-٩]{2,})\s*(?:مليون|ألف|مليار|ملايين|آلاف)?/;
+    for (let i = 0; i < N && n < max; i++) {
+      const sc = scenes[i]; if (sc.lib || !sc.imgFailed) continue;
+      const ws = sc.words || []; const m = String(sc.narration || '').match(num);
+      if (m) { const f = m[0].trim().split(/\s+/)[0]; const kk = ws.findIndex((w) => w.w.includes(f)); sc.lib = { kind: 'stat', value: m[0].trim().slice(0, 24), label: '', atWord: Math.max(0, kk) }; }
+      else { const t = ws.slice(0, 7).map((w) => w.w).join(' ').trim(); if (!t) continue; sc.lib = { kind: 'quote', text: t.slice(0, 80), atWord: 0 }; }
+      sc.libRescue = true; n++; k++;
+    }
+    return k;
+  }
+
   /* ───────────────────────────── 3) الصور بالتوازي ───────────────────────────── */
   /* ───────────────────────────── 3) الصور: ذكاء اصطناعي ثم أرشيف ويكيميديا، مع «أكمل» ───────────────────────────── */
-  const IMG_MODE = () => { try { return localStorage.getItem('mkImgMode') === 'stock' ? 'stock' : 'ai'; } catch { return 'ai'; } };
+  const IMG_MODE = () => { try { const v = localStorage.getItem('mkImgMode'); return v === 'stock' || v === 'ai' ? v : 'smart'; } catch { return 'smart'; } };
+  const LIBMAX = () => { try { const v = parseInt(localStorage.getItem('mkLibMax'), 10); return [40, 60, 80].includes(v) ? v : 60; } catch { return 60; } };
+  const isPend = (sc) => !sc.mediaUrl || (sc.imgSrc && sc.imgSrc !== 'ai' && !sc.stockOk);
   const STOPW = new Set('with from that this into over under cinematic photorealistic realistic photograph photo image scene shot lighting light dramatic natural film look rich contrast shallow depth field subtle grain wide close medium angle camera style highly detailed background foreground their there while these those which where when some very'.split(' '));
   function stockQueryFor(sc) {
     let q = String(sc.stock || '').trim();
@@ -12420,27 +12444,27 @@ ${part.join('\n')}
     }
     return null;
   }
-  const pendingCount = (scenes) => (scenes || []).filter((sc) => !sc.mediaUrl || (sc.imgSrc && sc.imgSrc !== 'ai')).length;
+  const pendingCount = (scenes) => (scenes || []).filter(isPend).length;
 
   async function genImages(scenes, styleBible, setP, opts) {
     opts = opts || {}; const eng = E(); const mode = opts.mode || IMG_MODE(); const used = new Set(); const jobs = [];
     scenes.forEach((sc, i) => {
-      if (!sc.mediaUrl || (sc.imgSrc && sc.imgSrc !== 'ai')) jobs.push({ sc, key: 'mediaUrl', prompt: `${styleBible}. ${sc.imagePrompt}`, i });
+      if (isPend(sc)) jobs.push({ sc, key: 'mediaUrl', prompt: `${styleBible}. ${sc.imagePrompt}`, i });
       if (sc.scrap && sc.scrap.type === 'image' && sc.scrap.imagePrompt && !sc.scrap.imgUrl) jobs.push({ sc, key: 'scrapImg', prompt: `${styleBible}. ${sc.scrap.imagePrompt}, square composition, centered subject`, i });
     });
     let done = 0, ok = 0, stockN = 0, next = 0; const fails = [];
-    const put = (j, url, src) => { if (j.key === 'mediaUrl') { j.sc.mediaUrl = url; j.sc.mediaType = 'image'; j.sc.imgSrc = src; delete j.sc.imgFailed; delete j.sc._scrapCache; } else { j.sc.scrap.imgUrl = url; delete j.sc._scrapCache; } };
-    const label = () => (mode === 'stock' ? 'أرشيف ويكيميديا' : (eng.imageState && eng.imageState.last ? eng.imageState.last.provider : ''));
+    const put = (j, url, src, intent) => { if (j.key === 'mediaUrl') { j.sc.mediaUrl = url; j.sc.mediaType = 'image'; j.sc.imgSrc = src; if (intent) j.sc.stockOk = true; else delete j.sc.stockOk; if (j.sc.libRescue) { j.sc.lib = null; delete j.sc.libRescue; } delete j.sc.imgFailed; delete j.sc._scrapCache; } else { j.sc.scrap.imgUrl = url; delete j.sc._scrapCache; } };
+    const label = () => (mode === 'stock' || mode === 'smart' ? 'أرشيف ويكيميديا' : (eng.imageState && eng.imageState.last ? eng.imageState.last.provider : ''));
     const worker = async () => {
       for (;;) {
         const j = jobs[next++]; if (!j) return;
-        let url = null, src = 'ai';
-        if (mode === 'stock' && j.key === 'mediaUrl') { url = await stockImage(stockQueryFor(j.sc), used); src = 'stock'; if (!url) { src = 'ai'; try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {} } } else {
+        let url = null, src = 'ai'; const smartStock = mode === 'smart' && j.key === 'mediaUrl' && !!String(j.sc.stock || '').trim() && !j.sc.libRescue;
+        if ((mode === 'stock' || smartStock) && j.key === 'mediaUrl') { url = await stockImage(stockQueryFor(j.sc), used); src = 'stock'; if (!url) { src = 'ai'; try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {} } } else {
           try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {}
           if (!url) { await sleep(1500); try { url = await eng.genImage(j.prompt, '', { raw: true }); } catch {} }
         }
         done++;
-        if (url) { ok++; if (src === 'stock') stockN++; put(j, url, src); } else fails.push(j);
+        if (url) { ok++; if (src === 'stock') stockN++; put(j, url, src, src === 'stock' && smartStock); } else fails.push(j);
         setP(66 + Math.round((done / jobs.length) * 22), `4/5 ${opts.resume ? 'إكمال ' : ''}توليد الصور ${done}/${jobs.length} (نجح ${ok}${stockN ? ' · أرشيف ' + stockN : ''})${label() ? ' · ' + label() : ''}`);
         if (done % 6 === 0) { try { await idbPutProject(currentProject); } catch {} }
       }
@@ -12466,8 +12490,9 @@ ${part.join('\n')}
       if (sc.mediaUrl) return; failedScenes++; sc.imgFailed = true;
       for (let d = 1; d < scenes.length; d++) { const c = scenes[i - d] && scenes[i - d].mediaUrl ? scenes[i - d] : (scenes[i + d] && scenes[i + d].mediaUrl ? scenes[i + d] : null); if (c) { sc.mediaUrl = c.mediaUrl; sc.mediaType = 'image'; sc.imgSrc = 'borrowed'; sc.cam = sc.cam === c.cam ? CAMS[(CAMS.indexOf(c.cam) + 2) % CAMS.length] : sc.cam; break; } }
     });
+    let rescued = 0; try { rescued = libRescue(scenes); } catch (e) { console.warn('libRescue', e); }
     scenes.forEach((sc) => { if (sc.scrap && sc.scrap.type === 'image' && !sc.scrap.imgUrl) sc.scrap.imgUrl = ''; });
-    return { total: jobs.length, ok, stock: stockN, failedScenes, pending: scenes.filter((sc) => sc.imgSrc && sc.imgSrc !== 'ai').length, reason: window.__mkLastImgFail || '' };
+    return { total: jobs.length, ok, stock: stockN, rescued, failedScenes, pending: scenes.filter((sc) => isPend(sc)).length, reason: window.__mkLastImgFail || '' };
   }
 
   /* شريط «أكمل توليد الصور»: يظهر حين تبقى مشاهد بلا صورة ذكاء اصطناعي (أرشيفية/مستعارة) */
@@ -12477,7 +12502,7 @@ ${part.join('\n')}
     const anchor = $('directorAuditBanner'); if (!anchor || !anchor.parentNode) return null;
     b = document.createElement('div'); b.id = 'mkImgBar'; b.className = 'hidden';
     b.style.cssText = 'margin-top:8px;padding:8px 10px;border-radius:12px;border:1px solid rgba(251,191,36,.35);background:rgba(120,53,15,.25);color:#fde68a;font-size:11px;line-height:1.9;display:flex;flex-wrap:wrap;gap:8px;align-items:center';
-    b.innerHTML = '<span id="mkImgBarTxt" style="flex:1 1 180px"></span><button id="mkImgResume" type="button" style="background:#f59e0b;color:#1c1917;font-weight:800;border-radius:8px;padding:5px 12px;font-size:11px">▶ أكمل توليد الصور</button><label style="display:flex;gap:4px;align-items:center">المصدر: <select id="mkImgMode" style="background:#1c1917;color:#fde68a;border:1px solid #78350f;border-radius:6px;font-size:11px;padding:2px 4px"><option value="ai">ذكاء اصطناعي ثم أرشيف</option><option value="stock">أرشيف ويكيميديا أولاً</option></select></label>';
+    b.innerHTML = '<span id="mkImgBarTxt" style="flex:1 1 180px"></span><button id="mkImgResume" type="button" style="background:#f59e0b;color:#1c1917;font-weight:800;border-radius:8px;padding:5px 12px;font-size:11px">▶ أكمل توليد الصور</button><label style="display:flex;gap:4px;align-items:center">المصدر: <select id="mkImgMode" style="background:#1c1917;color:#fde68a;border:1px solid #78350f;border-radius:6px;font-size:11px;padding:2px 4px"><option value="smart">ذكي: أرشيف للأماكن والأعلام ثم ذكاء اصطناعي ثم مكتبة</option><option value="ai">ذكاء اصطناعي ثم أرشيف</option><option value="stock">أرشيف ويكيميديا أولاً</option></select></label>';
     anchor.parentNode.insertBefore(b, anchor.nextSibling);
     b.querySelector('#mkImgMode').value = IMG_MODE();
     b.querySelector('#mkImgMode').onchange = (e) => { try { localStorage.setItem('mkImgMode', e.target.value); } catch {} };
@@ -12569,7 +12594,7 @@ ${part.join('\n')}
       currentProject = project; currentSceneIdx = 0;
       try { $('movieTitleDisplay').textContent = project.title; $('activeStyleBadge').textContent = 'قصاصات ورقية'; } catch {}
       renderScenesList(); try { updateSeoPackPanel(project); } catch {} saveProjectLocal();
-      setP(100, `تم: ${scenes.length} مشهد · ${rep.ok}/${rep.total} صورة${rep.pending ? ' (' + rep.pending + ' أرشيفية مؤقتاً)' : ''} · الكاتب: ${provider}`);
+      setP(100, `تم: ${scenes.length} مشهد · ${rep.ok}/${rep.total} صورة${rep.pending ? ' (' + rep.pending + ' أرشيفية مؤقتاً)' : ''}${rep.rescued ? ' · ' + rep.rescued + ' مشهد مكتبة بدل صورة ناقصة' : ''} · الكاتب: ${provider}`);
       const banner = $('directorAuditBanner');
       if (banner) { banner.classList.remove('hidden'); banner.innerHTML = `✅ <strong>اكتمل الإنتاج:</strong> ${scenes.length} مشهداً من نص واحد · صوت واحد ${Math.round(buf.duration)}ث · ${scenes.filter((s) => s.scrap).length} قصاصة ورقية · ${rep.ok}/${rep.total} صورة${rep.failedScenes ? ` — <b>${rep.failedScenes} مشهداً فشلت صورها</b> (تكرّرت أقرب صورة؛ السبب: ${clip(rep.reason, 160) || 'مزودات الصور مشغولة'})` : ''}`; }
       if (rep.pending) toast(`⚠️ ${rep.pending} مشهداً بلا صورة ذكاء اصطناعي (حد التوليد) — وُضعت صور أرشيفية مؤقتاً. سيُكمل الاستوديو تلقائياً، أو اضغط «أكمل».`);
@@ -12755,8 +12780,9 @@ ${part.join('\n')}
     try {
       const sel = $('opuscarStyleSelect'); if (sel && !$('mkSceneMode')) {
         const d = document.createElement('div'); d.style.cssText = 'margin-top:6px;display:flex;gap:6px;align-items:center;font-size:11px;color:#cbd5e1';
-        d.innerHTML = '<span>تركيب المشاهد:</span><select id="mkSceneMode" class="bg-[#07090e] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-amber-300 font-bold" style="flex:1"><option value="lib">مشاهد متحركة من مكتبة Lemo-Opuscar بين الصور</option><option value="paper">قصاصات ورقية فوق الصور</option></select>';
+        d.innerHTML = '<span>تركيب المشاهد:</span><select id="mkSceneMode" class="bg-[#07090e] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-amber-300 font-bold" style="flex:1"><option value="lib">مشاهد متحركة من مكتبة Lemo-Opuscar بين الصور</option><option value="paper">قصاصات ورقية فوق الصور</option></select><select id="mkLibMax" title="أقصى نسبة لمشاهد المكتبة عند نقص الصور" class="bg-[#07090e] border border-white/10 rounded-xl px-2 py-1.5 text-[11px] text-amber-300 font-bold"><option value="40">مكتبة ≤40%</option><option value="60">مكتبة ≤60%</option><option value="80">مكتبة ≤80%</option></select>';
         sel.parentNode.parentNode.appendChild(d); const m = $('mkSceneMode'); m.value = sceneMode(); m.onchange = () => { try { localStorage.setItem('mkSceneMode', m.value); } catch {} };
+        const lm = $('mkLibMax'); if (lm) { lm.value = String(LIBMAX()); lm.onchange = () => { try { localStorage.setItem('mkLibMax', lm.value); } catch {} }; }
       }
     } catch (e) { console.warn('scene mode ui', e); }
     window.runProductionPipeline = (exec) => run(!!exec);
@@ -12766,7 +12792,7 @@ ${part.join('\n')}
     try { if (currentProject && currentProject.id === 'petroleum_pro_opuscar') { currentProject = JSON.parse(JSON.stringify(DEFAULT_PROJECT)); applyLoadedProjectToUi(currentProject); } } catch {}
     try { renderSceneFrame(currentSceneIdx || 0, 0.35); } catch {}
   }
-  window.MkPaper = { sceneMode, libMeta, fixLib, run, writeScript, directScenes, genImages, resumeImages, stockImage, refreshImgBar, renderPaper, buildScrap, CFG, install };
+  window.MkPaper = { libRescue, LIBMAX, IMG_MODE, isPend, sceneMode, libMeta, fixLib, run, writeScript, directScenes, genImages, resumeImages, stockImage, refreshImgBar, renderPaper, buildScrap, CFG, install };
   if (document.readyState === 'complete') setTimeout(install, 400); else window.addEventListener('load', () => setTimeout(install, 600));
 })();
 
